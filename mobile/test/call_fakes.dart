@@ -194,8 +194,9 @@ class Harness {
   late final CallController call;
   FakeMedia? nextMedia;
 
-  Harness() {
+  Harness({Duration ringTimeout = const Duration(seconds: 70)}) {
     call = CallController(
+      ringTimeout: ringTimeout,
       createMedia: () {
         final m = nextMedia ?? FakeMedia();
         nextMedia = null;

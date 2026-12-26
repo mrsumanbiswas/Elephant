@@ -88,6 +88,10 @@ class CallController extends ChangeNotifier {
   final Duration connectTimeout;
   final Duration reconnectTimeout;
 
+  /// How long a call rings before this phone gives up on it. The server's own
+  /// limit is a minute; this covers not hearing from it.
+  final Duration ringTimeout;
+
   /// How long the "call ended" state is shown.
   final Duration endedFor;
 
@@ -104,6 +108,7 @@ class CallController extends ChangeNotifier {
     this.onIncoming,
     this.connectTimeout = const Duration(seconds: 30),
     this.reconnectTimeout = const Duration(seconds: 15),
+    this.ringTimeout = const Duration(seconds: 70),
     this.endedFor = const Duration(seconds: 2),
   });
 
@@ -156,7 +161,12 @@ class CallController extends ChangeNotifier {
   int? _peerDevice;
   final List<String> _remoteCandidates = [];
   final List<String> _localCandidates = [];
+  Timer? _ringTimer;
   Timer? _connectTimer;
+
+  /// The server turned our call away as unavailable, as it does when the other
+  /// person's call to us got there first.
+  bool _turnedAway = false;
   Timer? _reconnectTimer;
   Timer? _endedTimer;
 
@@ -185,6 +195,7 @@ class CallController extends ChangeNotifier {
     outgoing = true;
     startedAt = DateTime.now();
     phase = CallPhase.calling;
+    _startRingTimer(id);
     notifyListeners();
 
     final List<Map<String, dynamic>>? servers;
@@ -249,6 +260,7 @@ class CallController extends ChangeNotifier {
     if (phase != CallPhase.incoming || id == null || offer == null) return;
 
     phase = CallPhase.connecting;
+    _ringTimer?.cancel();
     unawaited(sounds.stop());
     notifyListeners();
 
@@ -592,7 +604,8 @@ class CallController extends ChangeNotifier {
 
   Future<void> _onOffer(String id, Map<String, dynamic> data) async {
     final from = data['sender_id']?.toString().toLowerCase();
-    if (from == null || from.isEmpty || isActive) return;
+    if (from == null || from.isEmpty) return;
+    if (isActive && !_crossedWith(from)) return;
 
     final callerDevice = _deviceOf(data);
     final offer = await decrypt(
@@ -614,7 +627,15 @@ class CallController extends ChangeNotifier {
       );
       return;
     }
-    if (isActive) return;
+    // We called each other at once. The server only takes one of the two calls,
+    // so an offer from the person we are calling means theirs is the one.
+    final crossed = _crossedWith(from);
+    if (isActive && !crossed) return;
+    final ourVideo = video;
+    if (crossed && phase == CallPhase.calling) {
+      send({'type': 'call_hangup', 'call_id': callId, 'reason': 'ended'});
+      _stop();
+    }
 
     _reset();
     callId = id;
@@ -626,15 +647,20 @@ class CallController extends ChangeNotifier {
     _offer = offer;
     peerName = '';
     phase = CallPhase.incoming;
+    _startRingTimer(id);
     notifyListeners();
 
     // "Answer" was tapped on this call's notification, which started the app:
     // there is nothing to ring for, so answer as soon as the screen is up.
-    final answerNow = AnswerRequest.instance.take(id);
+    // Both wanted to talk, so a crossed call is answered too, unless that would
+    // turn our camera on when we asked for voice.
+    final answerNow =
+        AnswerRequest.instance.take(id) || (crossed && (ourVideo || !video));
 
     send({'type': 'call_ring', 'call_id': id});
     if (!answerNow) unawaited(sounds.ring());
-    onIncoming?.call();
+    // A crossed call already has its screen.
+    if (!crossed) onIncoming?.call();
     if (answerNow) unawaited(accept());
 
     // Ring straight away; the name follows when it's known.
@@ -646,6 +672,13 @@ class CallController extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  /// Whether an offer from [from] is their side of a call we are placing to
+  /// them.
+  bool _crossedWith(String from) =>
+      outgoing &&
+      peerId == from &&
+      (phase == CallPhase.calling || (phase == CallPhase.ended && _turnedAway));
 
   Future<void> _onAnswer(String id, Map<String, dynamic> data) async {
     if (!_isCurrent(id) || !outgoing) return;
@@ -665,6 +698,7 @@ class CallController extends ChangeNotifier {
       return;
     }
     phase = CallPhase.connecting;
+    _ringTimer?.cancel();
     unawaited(sounds.stop());
     notifyListeners();
     try {
@@ -739,6 +773,7 @@ class CallController extends ChangeNotifier {
           case 'timeout':
             _finish('No answer', CallOutcome.noAnswer);
           case 'unavailable':
+            _turnedAway = phase == CallPhase.calling;
             _finish('Unavailable', CallOutcome.unavailable);
           default:
             _finish('Call ended', CallOutcome.noAnswer);
@@ -823,6 +858,22 @@ class CallController extends ChangeNotifier {
     }
   }
 
+  void _startRingTimer(String id) {
+    _ringTimer?.cancel();
+    _ringTimer = Timer(ringTimeout, () {
+      if (!_isCurrent(id)) return;
+      switch (phase) {
+        case CallPhase.calling:
+        case CallPhase.ringing:
+          _finish('No answer', CallOutcome.noAnswer, hangup: 'ended');
+        case CallPhase.incoming:
+          _finish('Missed call', CallOutcome.missed);
+        default:
+          break;
+      }
+    });
+  }
+
   void _startConnectTimer(String id) {
     _connectTimer?.cancel();
     _connectTimer = Timer(connectTimeout, () {
@@ -901,6 +952,7 @@ class CallController extends ChangeNotifier {
   }
 
   void _stop() {
+    _ringTimer?.cancel();
     _connectTimer?.cancel();
     _reconnectTimer?.cancel();
     unawaited(sounds.stop());
@@ -917,6 +969,7 @@ class CallController extends ChangeNotifier {
     _signalOpen = false;
     _peerDevice = null;
     _changing = false;
+    _turnedAway = false;
     _remoteCandidates.clear();
     _localCandidates.clear();
     muted = false;
