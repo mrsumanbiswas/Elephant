@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'package:dio/dio.dart' show DioException;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
+import '../../core/device_notice.dart';
 import '../../core/message_envelope.dart';
 import '../../core/message_payload.dart';
 import '../../core/message_summary.dart';
 import '../../models/chat_prefs.dart';
 import '../../models/group.dart';
 import '../../models/inbox_item.dart';
+import '../../models/message.dart';
 import '../../services/api_services.dart';
 import '../../services/calls/call_log.dart';
 import '../../services/chat_folders.dart';
@@ -201,6 +204,7 @@ class InboxController extends ChangeNotifier {
   void clearInbox() {
     _prefs = {};
     _prefsLoaded = false;
+    _mentioned.clear();
     inbox = [];
     hasLoadedOnce = false;
     loadError = null;
@@ -313,7 +317,7 @@ class InboxController extends ChangeNotifier {
         SELECT chat_id, MAX(created_at) AS latest
         FROM messages
         WHERE content NOT LIKE '%"ciphertext"%' AND content NOT LIKE ?
-          AND content NOT LIKE ? AND deleted_at IS NULL
+          AND content NOT LIKE ? AND id NOT LIKE ? AND deleted_at IS NULL
         GROUP BY chat_id
       ) l ON l.chat_id = m.chat_id AND l.latest = m.created_at
     ''',
@@ -321,6 +325,8 @@ class InboxController extends ChangeNotifier {
         '${MessageEnvelope.lockedPrefix}%',
         // Actions (reactions, votes, pins) are never a chat's last message.
         '%${MessagePayload.actionMarker}%',
+        // Nor is a line this phone made itself ("added a device").
+        '$localNoticePrefix%',
       ],
     );
     return {
@@ -420,11 +426,18 @@ class InboxController extends ChangeNotifier {
 
     try {
       final db = await DatabaseHelper.instance.database;
+      // Reactions and the like, and lines made on this phone, are newer than
+      // the last message without replacing it in the list.
       final newest = await db.query(
         'messages',
         columns: ['id'],
-        where: 'chat_id = ? COLLATE NOCASE',
-        whereArgs: [chatId],
+        where:
+            'chat_id = ? COLLATE NOCASE AND content NOT LIKE ? AND id NOT LIKE ?',
+        whereArgs: [
+          chatId,
+          '%${MessagePayload.actionMarker}%',
+          '$localNoticePrefix%',
+        ],
         orderBy: 'created_at DESC',
         limit: 1,
       );
@@ -508,10 +521,18 @@ class InboxController extends ChangeNotifier {
     try {
       await (requestAccepter ?? _api.acceptMessageRequest)(chatId);
     } catch (e) {
-      return ApiService.errorMessage(
-        e,
-        fallback: "Couldn't accept the request.",
-      );
+      // "Not found" means there is no request left: it was accepted already,
+      // on another device or by replying.
+      final done =
+          e is DioException &&
+          e.response?.statusCode == 404 &&
+          !ApiService.isMissingRoute(e);
+      if (!done) {
+        return ApiService.errorMessage(
+          e,
+          fallback: "Couldn't accept the request.",
+        );
+      }
     }
     final index = inbox.indexWhere((item) => item.id == chatId);
     if (index != -1) {
@@ -556,31 +577,53 @@ class InboxController extends ChangeNotifier {
       final res = await _api.getChatHistory(chatId, isGroup: true);
       final db = await DatabaseHelper.instance.database;
       final batch = db.batch();
-      for (final raw in ApiService.dataList(res.data)) {
-        final json = Map<String, dynamic>.from(raw);
-        final envelope = MessageEnvelope.tryParse(json['content']?.toString());
-        if (envelope != null && !envelope.isPlaintext) continue;
-
-        batch.insert('messages', {
-          'id': json['id'],
-          'chat_id': chatId,
-          'sender_id': json['sender_id'],
-          'content': envelope?.body ?? json['content'],
-          'created_at': DateTime.parse(
-            json['created_at'],
-          ).millisecondsSinceEpoch,
-          'is_read': 0,
-          'reply_to_id': json['reply_to_message_id'],
-          'sync_status': 'synced',
-          'edited_at': json['edited_at'] != null
-              ? DateTime.parse(json['edited_at']).millisecondsSinceEpoch
-              : null,
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      for (final row in groupRowsToCache(
+        chatId,
+        ApiService.dataList(res.data),
+      )) {
+        batch.insert(
+          'messages',
+          row,
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        // Already cached from before it was deleted: it becomes a tombstone.
+        if (row['deleted_at'] != null) {
+          batch.update(
+            'messages',
+            {'content': '', 'deleted_at': row['deleted_at']},
+            where: 'id = ?',
+            whereArgs: [row['id']],
+          );
+        }
       }
       await batch.commit(noResult: true);
     } catch (e) {
       debugPrint("Background sync failed for $chatId: $e");
     }
+  }
+
+  /// The rows of a group's history page that can be cached as they are: those
+  /// that are deleted or in plain text. Ones that have disappeared are left out.
+  @visibleForTesting
+  static List<Map<String, dynamic>> groupRowsToCache(
+    String chatId,
+    List<dynamic> page, [
+    DateTime? now,
+  ]) {
+    final rows = <Map<String, dynamic>>[];
+    for (final raw in page) {
+      var message = Message.fromJson(Map<String, dynamic>.from(raw));
+      if (message.isExpired(now)) continue;
+      if (message.isDeleted) {
+        message = message.copyWith(content: '');
+      } else {
+        final envelope = MessageEnvelope.tryParse(message.content);
+        if (envelope != null && !envelope.isPlaintext) continue;
+        message = message.copyWith(content: envelope?.body);
+      }
+      rows.add(message.copyWith(isRead: false).toRow(chatId));
+    }
+    return rows;
   }
 
   Future<void> _replaceInboxInDb(List<InboxItem> items) async {
