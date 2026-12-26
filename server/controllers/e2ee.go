@@ -202,8 +202,8 @@ func HandleResetKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleSetDeviceFeatures handles PUT /api/e2ee/features: a device says what
-// it supports (such as "group_e2ee"), without uploading keys. The app does
-// this on every start, so a device that updated is counted from then on.
+// it supports (such as "group_e2ee"), without uploading keys. The app sends
+// that with its key upload instead, on every start.
 func HandleSetDeviceFeatures(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	uid, _ := r.Context().Value(middlewares.UserIDKey).(string)
