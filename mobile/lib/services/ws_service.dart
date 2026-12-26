@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../core/constants.dart';
-import 'privacy_settings.dart';
 import 'proxy_settings.dart';
 
 /// WebSocket link to `/api/ws`.
@@ -187,29 +186,21 @@ class WebSocketService {
     });
   }
 
+  /// Always sent, even with read receipts off: it is what marks the chat read
+  /// on the server, which decides from the general and per-person settings
+  /// whether the sender is told.
   void sendReadReceipt({String? receiverId, String? groupId}) {
-    final frame = readReceiptFrame(
-      receiverId: receiverId,
-      groupId: groupId,
-      enabled: PrivacySettings.instance.readReceipts,
-    );
-    if (frame != null) emit(frame);
+    emit(readReceiptFrame(receiverId: receiverId, groupId: groupId));
   }
 
-  /// The frame that tells someone their messages were read, or null while read
-  /// receipts are off: then nobody is told. (The server drops them too.)
-  static Map<String, dynamic>? readReceiptFrame({
+  static Map<String, dynamic> readReceiptFrame({
     String? receiverId,
     String? groupId,
-    required bool enabled,
-  }) {
-    if (!enabled) return null;
-    return {
-      "type": "read_receipt",
-      "receiver_id": receiverId,
-      "group_id": groupId,
-    };
-  }
+  }) => {
+    "type": "read_receipt",
+    "receiver_id": receiverId,
+    "group_id": groupId,
+  };
 
   /// Tells the server these direct messages reached this phone, so their
   /// senders can show a second tick.
