@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -448,14 +449,17 @@ func (h *WSHub) Disconnect(userID string) {
 
 // GroupUpdated tells the live members of a group that its details changed (its
 // name, description or who may post), so their apps load them again.
-func (h *WSHub) GroupUpdated(groupID string) { h.announceGroup(groupID, false) }
+func (h *WSHub) GroupUpdated(groupID string) { h.announceGroup(groupID, false, nil) }
 
 // GroupMembersChanged is GroupUpdated for a change in who is in the group. The
 // frame says so (members_changed), because apps then load the members and
-// rotate or share their group keys.
-func (h *WSHub) GroupMembersChanged(groupID string) { h.announceGroup(groupID, true) }
+// rotate or share their group keys. removed are people who are no longer in
+// it, who are told too.
+func (h *WSHub) GroupMembersChanged(groupID string, removed ...string) {
+	h.announceGroup(groupID, true, removed)
+}
 
-func (h *WSHub) announceGroup(groupID string, membersChanged bool) {
+func (h *WSHub) announceGroup(groupID string, membersChanged bool, removed []string) {
 	members, err := repository.NewGroupRepository().GetGroupMembers(context.Background(), groupID)
 	if err != nil {
 		log.Printf("Group update not announced, couldn't load members: %v", err)
@@ -466,6 +470,11 @@ func (h *WSHub) announceGroup(groupID string, membersChanged bool) {
 		frame["members_changed"] = true
 	}
 	bytes, _ := json.Marshal(frame)
+	for _, id := range removed {
+		if !slices.ContainsFunc(members, func(m string) bool { return strings.EqualFold(m, id) }) {
+			members = append(members, id)
+		}
+	}
 	h.sendToUsers(members, "", bytes)
 }
 
