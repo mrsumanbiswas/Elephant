@@ -184,6 +184,9 @@ class Harness {
   bool online = true;
   int incomingShown = 0;
 
+  /// Holds back the decryption of an offer until completed.
+  Completer<void>? offerGate;
+
   /// The device each text was encrypted for (null: not named), and the device
   /// each content was decrypted as coming from.
   final encryptedFor = <int?>[];
@@ -223,6 +226,9 @@ class Harness {
       },
       decrypt: (peer, content, {device = 1}) async {
         decryptedFrom.add(device);
+        if (content.contains('OFFER') && offerGate != null) {
+          await offerGate!.future;
+        }
         final prefix = 'enc(me):';
         return content.startsWith(prefix)
             ? content.substring(prefix.length)

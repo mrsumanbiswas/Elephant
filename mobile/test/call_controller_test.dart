@@ -511,4 +511,20 @@ void main() {
       expect(h.call.callId, ours);
     });
   });
+
+  test('keeps candidates that arrive while the offer is decrypted', () async {
+    final h = Harness()..offerGate = Completer<void>();
+    final offered = h.incoming();
+    await h.receive({
+      'type': 'call_ice',
+      'call_id': 'c1',
+      'sender_id': 'BOB',
+      'content': 'enc(me):cand-1',
+    });
+    h.offerGate!.complete();
+    await offered;
+    await h.call.accept();
+    await settle();
+    expect(h.media.added, ['cand-1']);
+  });
 }

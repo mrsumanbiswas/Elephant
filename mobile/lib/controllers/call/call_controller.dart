@@ -160,6 +160,7 @@ class CallController extends ChangeNotifier {
   /// placed it, or the callee's that answered. Null until it is known.
   int? _peerDevice;
   final List<String> _remoteCandidates = [];
+  final _earlyCandidates = <String, List<Map<String, dynamic>>>{};
   final List<String> _localCandidates = [];
   Timer? _ringTimer;
   Timer? _connectTimer;
@@ -608,11 +609,15 @@ class CallController extends ChangeNotifier {
     if (isActive && !_crossedWith(from)) return;
 
     final callerDevice = _deviceOf(data);
+    // Candidates follow the offer at once and can arrive while it is still
+    // being decrypted, before this call is the current one.
+    _earlyCandidates[id] = [];
     final offer = await decrypt(
       from,
       data['content']?.toString() ?? '',
       device: callerDevice,
     );
+    final early = _earlyCandidates.remove(id) ?? const [];
     if (offer == null) {
       // We can't read it, so we can't answer. Let the caller know at once.
       send({'type': 'call_hangup', 'call_id': id, 'reason': 'ended'});
@@ -649,6 +654,9 @@ class CallController extends ChangeNotifier {
     phase = CallPhase.incoming;
     _startRingTimer(id);
     notifyListeners();
+    for (final candidate in early) {
+      unawaited(_onRemoteCandidate(id, candidate));
+    }
 
     // "Answer" was tapped on this call's notification, which started the app:
     // there is nothing to ring for, so answer as soon as the screen is up.
@@ -720,7 +728,10 @@ class CallController extends ChangeNotifier {
   }
 
   Future<void> _onRemoteCandidate(String id, Map<String, dynamic> data) async {
-    if (!_isCurrent(id)) return;
+    if (!_isCurrent(id)) {
+      _earlyCandidates[id]?.add(data);
+      return;
+    }
     final candidate = await decrypt(
       peerId!,
       data['content']?.toString() ?? '',
