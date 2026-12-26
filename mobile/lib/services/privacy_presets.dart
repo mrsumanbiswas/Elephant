@@ -60,11 +60,18 @@ Future<String?> applyPrivacyChoices(
   required Audience groupAdds,
 }) async {
   try {
-    if (settings.onlineStatus != online) await settings.setOnlineStatus(online);
-    if (settings.readReceipts != readReceipts) {
+    // The copy here may be old, such as after a change on another device. If
+    // the server can't be asked, everything is saved rather than skipped.
+    final fresh = await settings.refresh();
+    if (!fresh || settings.onlineStatus != online) {
+      await settings.setOnlineStatus(online);
+    }
+    if (!fresh || settings.readReceipts != readReceipts) {
       await settings.setReadReceipts(readReceipts);
     }
-    if (settings.groupAdds != groupAdds) await settings.setGroupAdds(groupAdds);
+    if (!fresh || settings.groupAdds != groupAdds) {
+      await settings.setGroupAdds(groupAdds);
+    }
     return null;
   } catch (e) {
     return ApiService.errorMessage(
