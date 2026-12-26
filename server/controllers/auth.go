@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -153,9 +154,16 @@ func HandleRefresh(w http.ResponseWriter, r *http.Request) {
 
 	svc := services.NewAuthService()
 	tokens, err := svc.Refresh(r.Context(), req.RefreshToken, req.DeviceName)
-	if err != nil {
+	if errors.Is(err, services.ErrRefreshInvalid) || errors.Is(err, services.ErrRefreshRevoked) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: err.Error()})
+		return
+	}
+	// The app signs out on a 401, so it is only for a token that is no good.
+	if err != nil {
+		log.Printf("refresh: %v", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: "Couldn't refresh the session. Try again."})
 		return
 	}
 
