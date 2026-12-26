@@ -7,7 +7,9 @@ import 'package:mobile/core/message_envelope.dart';
 import 'package:mobile/core/message_payload.dart';
 import 'package:mobile/services/group_encryption.dart';
 import 'package:mobile/services/group_keys.dart';
+import 'package:mobile/services/group_posting.dart';
 import 'package:mobile/services/signal_service.dart';
+import 'package:mobile/services/starred_messages.dart';
 import 'package:mobile/controllers/chat/active_chat_controller.dart';
 import 'package:mobile/controllers/chat/inbox_controller.dart';
 import '../../models/message.dart';
@@ -61,10 +63,15 @@ class ChatEventHandler {
     this.onUpdateRequired,
     this.onDevicesChanged,
     this.onDeviceListChanged,
+    AdminsOnlyRule? postingRule,
     void Function(List<String> messageIds)? acknowledge,
   }) {
     this.acknowledge = acknowledge ?? _ws.sendDelivered;
+    this.postingRule = postingRule ?? AdminsOnlyRule.instance;
   }
+
+  /// Who may post in an admins-only group.
+  late final AdminsOnlyRule postingRule;
 
   String get currentUserId => currentUserIdProvider();
 
@@ -241,6 +248,7 @@ class ChatEventHandler {
         DateTime.now();
     // Update the screen first: a cache error shouldn't leave it on show.
     if (_isOpen(chatId)) activeChatController.applyDeletion(messageId, at);
+    unawaited(StarredMessages.instance.forget(messageId));
     try {
       await DatabaseHelper.instance.markMessageDeleted(messageId, at);
     } catch (e) {
@@ -306,6 +314,15 @@ class ChatEventHandler {
     // If it can't be read, keep the text we have rather than replace it with a
     // placeholder. The edit still shows up the next time history is loaded.
     if (MessageEnvelope.isUnreadable(content)) return;
+    // An action can't be edited into a message: in an admins-only group that
+    // would get a member's text past the rule.
+    if (_id(data['group_id']) != null &&
+        MessagePayload.split(content).payload?.isAction != true) {
+      final old = await _cachedText(messageId);
+      if (old != null && MessagePayload.split(old).payload?.isAction == true) {
+        return;
+      }
+    }
 
     // Stored with the server's own timestamp, so the same edit coming back in a
     // history page is recognised and isn't decrypted again.
@@ -348,12 +365,16 @@ class ChatEventHandler {
     final isSync = data['sync'] == true && _id(senderId) == _myId;
 
     final rawContent = data['content']?.toString() ?? '';
-    final content = await SignalService().decodeIncoming(
-      senderId,
-      rawContent,
-      groupId: _id(data['group_id']),
-      senderDevice: Message.fromJson(data).senderDevice,
-    );
+    // A message already read (a history load got there first) isn't decrypted
+    // again: the ratchet would refuse it.
+    final content =
+        await _cachedText(Message.fromJson(data).id) ??
+        await SignalService().decodeIncoming(
+          senderId,
+          rawContent,
+          groupId: _id(data['group_id']),
+          senderDevice: Message.fromJson(data).senderDevice,
+        );
 
     // A group key, or a request for one, from another member: handled here and
     // never shown. Only a direct message can carry one.
@@ -370,6 +391,15 @@ class ChatEventHandler {
         );
         return;
       }
+    }
+
+    final groupId = _id(data['group_id']);
+    if (groupId != null &&
+        !await postingRule.allows(
+          groupId,
+          Message.fromJson(data).copyWith(content: content),
+        )) {
+      return;
     }
 
     final isOpen = _isOpen(chatId);
@@ -430,6 +460,27 @@ class ChatEventHandler {
           _id(data['group_id']) != null &&
           mentionsUser(message.text, currentUserId),
     );
+  }
+
+  /// The readable text this phone already has for message [id], or null.
+  Future<String?> _cachedText(String id) async {
+    if (id.isEmpty) return null;
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final rows = await db.query(
+        'messages',
+        columns: ['content'],
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      final text = rows.isEmpty ? null : rows.first['content'] as String?;
+      return text == null || text.isEmpty || MessageEnvelope.isUnreadable(text)
+          ? null
+          : text;
+    } catch (e) {
+      debugPrint("Couldn't look up a message: $e");
+      return null;
+    }
   }
 
   Future<void> _handleReadReceipt(Map<String, dynamic> data) async {

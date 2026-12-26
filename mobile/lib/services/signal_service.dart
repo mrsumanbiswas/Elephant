@@ -264,6 +264,7 @@ class SignalService {
   /// Deletes local keys, e.g. when a different account signs in on this device.
   Future<void> wipeLocalKeys() async {
     await DatabaseHelper.instance.wipeSignalState();
+    forgetDecoded();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_nextPreKeyIdPref);
     // Who held our group keys goes with the keys.
@@ -502,6 +503,16 @@ class SignalService {
     return DirectPayload.fanOut(copies);
   }
 
+  /// Learns the devices [targetId] and our own account have now, for a message
+  /// the server refused because it didn't cover all of them.
+  Future<void> refreshFor(String targetId, String myId) async {
+    final mine = await ownDevice.number();
+    if (targetId.toLowerCase() != myId.toLowerCase()) {
+      await refreshDevices(targetId);
+    }
+    await refreshDevices(myId, except: mine);
+  }
+
   /// The server said which devices [lists] (user ID to device numbers) have
   /// now, because a message was sent to a list that was out of date. Learns
   /// them and sets up a session with each device that is new.
@@ -610,6 +621,12 @@ class SignalService {
     ).encode();
   }
 
+  /// Texts decrypted lately (or being decrypted), by sender and ciphertext. A
+  /// ratchet reads a message once, and the same one can arrive live and in a
+  /// history page at the same time.
+  final Map<String, Future<String>> _decoded = {};
+  static const int _decodedKept = 200;
+
   /// Turns wire content into readable text. Plaintext envelopes (groups) are
   /// unwrapped, Signal envelopes are decrypted, and failures become a
   /// [MessageEnvelope.locked] placeholder instead of throwing.
@@ -622,6 +639,31 @@ class SignalService {
     final envelope = MessageEnvelope.tryParse(content);
     if (envelope == null) return content;
     if (envelope.isPlaintext) return envelope.body;
+
+    final key =
+        '${senderId.toLowerCase()}/$senderDevice/${groupId?.toLowerCase()}/$content';
+    final known = _decoded[key];
+    if (known != null) return known;
+    final reading = _decode(senderId, envelope, groupId, senderDevice);
+    _decoded[key] = reading;
+    while (_decoded.length > _decodedKept) {
+      _decoded.remove(_decoded.keys.first);
+    }
+    final text = await reading;
+    // A failure may succeed later, once a key arrives.
+    if (MessageEnvelope.isUnreadable(text)) _decoded.remove(key);
+    return text;
+  }
+
+  /// Forgets the decrypted texts held in memory, at sign-out.
+  void forgetDecoded() => _decoded.clear();
+
+  Future<String> _decode(
+    String senderId,
+    MessageEnvelope envelope,
+    String? groupId,
+    int senderDevice,
+  ) async {
     if (envelope.isSenderKey) {
       return _decodeGroup(groupId, senderId, senderDevice, envelope);
     }
