@@ -140,6 +140,7 @@ class ChatConnectionController extends ChangeNotifier
       _syncService.processOfflineQueue(
         eventHandler.currentUserId,
         activeChatController: eventHandler.activeChatController,
+        resend: eventHandler.resendUnsent,
       );
 
       final chat = eventHandler.activeChatController;

@@ -48,6 +48,7 @@ import 'services/group_encryption.dart';
 import 'services/language_settings.dart';
 import 'services/motion_settings.dart';
 import 'services/proxy_settings.dart';
+import 'services/group_keys.dart';
 import 'services/group_keys_wiring.dart';
 import 'widgets/ui/feedback.dart';
 
@@ -86,6 +87,12 @@ Future<void> main(List<String> args) async {
     ..currentUserIdProvider = currentUserId
     ..onMessageEdited = inboxController.updatePreviewForEdit
     ..onMessageDeleted = (_) => inboxController.loadInbox();
+
+  authState.onSessionEnded = () {
+    inboxController.clearInbox();
+    activeChatController.reset();
+    groupDetailsController.clearCache();
+  };
 
   ExpirySweeper(
     deleteExpired: DatabaseHelper.instance.deleteExpiredMessages,
@@ -159,13 +166,30 @@ Future<void> main(List<String> args) async {
         where: 'id = ? COLLATE NOCASE',
         whereArgs: [id],
       );
-      return rows.isEmpty ? null : Message.fromRow(rows.first);
+      return rows.isEmpty
+          ? SentKeyMessages.instance.find(id)
+          : Message.fromRow(rows.first);
     },
     syncDevices: SignalService().syncDevices,
     prepare: SignalService().prepareDirect,
     emit: WebSocketService().emit,
-    requeue: (id, payload) =>
-        DatabaseHelper.instance.queueAction(id, 'send_chat', payload),
+    requeue: (id, payload) async {
+      await DatabaseHelper.instance.removeQueuedAction(id);
+      await DatabaseHelper.instance.queueAction(id, 'send_chat', payload);
+    },
+    refreshDevices: SignalService().refreshFor,
+    hold: (message) async {
+      final payload = message.payload;
+      if (!GroupKeys.isKeyPayload(payload)) {
+        await activeChatController.holdUnsent(message.id);
+        return;
+      }
+      // A group key that didn't get there goes again with our next message.
+      final group = payload!.field<String>('group');
+      if (group != null) {
+        await groupEncryption.keyNotDelivered(group, message.receiverId);
+      }
+    },
   );
 
   runApp(
@@ -203,6 +227,9 @@ Future<void> main(List<String> args) async {
               },
               onDevicesChanged: (messageId, devices) =>
                   directResender.resend(messageId, devices),
+              onDirectRefused: directResender.resendRefused,
+              onSendFailed: directResender.failed,
+              resendUnsent: directResender.retry,
               onDeviceListChanged: () {
                 // Our own devices changed: relearn them (noticing one that was
                 // removed), and refresh the list if it is open.

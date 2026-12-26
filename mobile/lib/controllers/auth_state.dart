@@ -26,6 +26,7 @@ import 'package:mobile/services/db_services.dart';
 import 'package:mobile/services/push/push_prefs.dart';
 import 'package:mobile/services/push/push_service.dart';
 import 'package:mobile/services/signal_service.dart';
+import 'package:mobile/services/group_keys_wiring.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:app_links/app_links.dart';
 import 'package:mobile/models/user.dart';
@@ -77,6 +78,16 @@ class AuthState extends ChangeNotifier {
     if (before == _signedInBefore) return;
     _signedInBefore = before;
     notifyListeners();
+  }
+
+  /// Told when the session ends, however it ends, so what is held in memory
+  /// for the account goes (set from main.dart).
+  VoidCallback? onSessionEnded;
+
+  void _forgetMemory() {
+    SignalService().forgetDecoded();
+    SentKeyMessages.instance.clear();
+    onSessionEnded?.call();
   }
 
   final Dio _healthClient;
@@ -517,6 +528,7 @@ class AuthState extends ChangeNotifier {
     PrivacySettings.instance.reset();
     ChatPrivacy.instance.reset();
     ChatAppearance.instance.forgetChats();
+    _forgetMemory();
     _token = null;
     _currentUser = null;
     await _authService.logout();
@@ -588,6 +600,7 @@ class AuthState extends ChangeNotifier {
       PrivacySettings.instance.reset();
       ChatPrivacy.instance.reset();
       ChatAppearance.instance.forgetChats();
+      _forgetMemory();
       _token = null;
       _currentUser = null;
       _errorMessage = "Your session expired. Please sign in again.";

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart' show DioException;
 import 'package:flutter/material.dart';
 import '../../models/group.dart';
 import '../../services/api_services.dart';
@@ -38,7 +39,26 @@ class GroupDetailsController extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       debugPrint("Error fetching group info: $e");
+      if (_isRefused(e)) _forget(groupId);
     }
+  }
+
+  /// The server won't show us the group: we were removed, or it is gone.
+  static bool _isRefused(Object error) {
+    if (error is! DioException || ApiService.isMissingRoute(error)) {
+      return false;
+    }
+    final status = error.response?.statusCode;
+    return status == 403 || status == 404;
+  }
+
+  /// Drops what we knew of a group we can no longer see, so its old members
+  /// and rules aren't shown or applied.
+  void _forget(String groupId) {
+    _info.remove(groupId);
+    _fetchedGroups.remove(groupId);
+    if (_currentGroupId == groupId) currentGroupMembers = [];
+    notifyListeners();
   }
 
   /// Sets a group's details without asking the server.
@@ -97,6 +117,7 @@ class GroupDetailsController extends ChangeNotifier {
       _fetchedGroups.add(groupId);
     } catch (e) {
       debugPrint("Error fetching members: $e");
+      if (_isRefused(e)) _forget(groupId);
     } finally {
       isLoadingDetails = false;
       notifyListeners();

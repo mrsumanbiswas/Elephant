@@ -69,6 +69,9 @@ class GroupEncryption {
   @visibleForTesting
   static const rotatePending = 'rotate-pending';
 
+  /// Marks, in the ledger, someone whose copy of our key was refused.
+  static const _undelivered = 'resend:';
+
   GroupEncryption({
     required this.keys,
     required this.ledger,
@@ -119,6 +122,16 @@ class GroupEncryption {
     _busy[key] = result.then((_) {}, onError: (_) {});
     return result;
   }
+
+  /// Our key for [groupId] didn't reach [userId] after all, so it is handed to
+  /// them again with the next message. They stay listed as holding it (they may
+  /// have an earlier copy), so their leaving still changes the key.
+  Future<void> keyNotDelivered(String groupId, String userId) =>
+      _serial(groupId, () async {
+        final held = await ledger.recipients(groupId);
+        if (held == null) return;
+        await ledger.save(groupId, {...held, '$_undelivered${_id(userId)}'});
+      });
 
   /// Gets the group ready for a message from us and says whether to encrypt
   /// it. When it is encrypted, everyone who should hold our key does. Throws
@@ -189,6 +202,14 @@ class GroupEncryption {
       await ledger.save(groupId, sent.toSet());
       return;
     }
+    final unsent = {
+      for (final h in held)
+        if (h.startsWith(_undelivered)) h.substring(_undelivered.length),
+    };
+    held = {
+      for (final h in held)
+        if (!h.startsWith(_undelivered)) h,
+    };
     if (held.difference(others).isNotEmpty) {
       // Someone who has our key is no longer in the group: they know it, so
       // make a new one and give it to everyone who remains.
@@ -198,10 +219,18 @@ class GroupEncryption {
       return;
     }
     // Hand it to anyone who joined, and retry anyone it didn't reach before.
-    final missing = others.difference(held);
+    final missing = {
+      ...others.difference(held),
+      ...unsent.intersection(others),
+    };
     if (missing.isEmpty) return;
     final sent = await keys.shareWith(groupId, missing);
-    await ledger.save(groupId, {...held, ...sent});
+    await ledger.save(groupId, {
+      ...held,
+      ...sent,
+      for (final u in unsent.intersection(others))
+        if (!sent.contains(u)) '$_undelivered$u',
+    });
   }
 
   /// Forgets what we know, at sign-out.

@@ -1,3 +1,4 @@
+import 'package:mobile/models/message.dart';
 import 'package:mobile/services/api_services.dart';
 import 'package:mobile/services/group_keys.dart';
 import 'package:mobile/services/signal_service.dart';
@@ -74,14 +75,46 @@ const _uuid = Uuid();
 /// enough not to pile up.
 const _keyMessageLife = Duration(days: 28);
 
+/// The key messages sent since the app started, which aren't kept with the
+/// chats: one the server refuses has to be sent again from here.
+class SentKeyMessages {
+  static final SentKeyMessages instance = SentKeyMessages();
+
+  static const _kept = 200;
+  final Map<String, Message> _sent = {};
+
+  void add(String id, String userId, String text) {
+    final now = DateTime.now();
+    _sent[id] = Message(
+      id: id,
+      senderId: 'me',
+      receiverId: userId,
+      content: text,
+      createdAt: now,
+      isRead: true,
+      silent: true,
+      expiresAt: now.add(_keyMessageLife),
+    );
+    while (_sent.length > _kept) {
+      _sent.remove(_sent.keys.first);
+    }
+  }
+
+  Message? find(String id) => _sent[id];
+
+  void clear() => _sent.clear();
+}
+
 /// Sends [text] to [userId] as a silent message, for every device of theirs
 /// and every other device of ours. To ourselves, it goes to our other devices.
 Future<bool> _sendSilentDirect(String myId, String userId, String text) async {
   final payload = await SignalService().prepareDirect(myId, userId, text);
   if (payload == null) return false;
+  final id = _uuid.v4();
+  SentKeyMessages.instance.add(id, userId, text);
   return WebSocketService().emit(
     WebSocketService.chatFrame(
-      messageId: _uuid.v4(),
+      messageId: id,
       receiverId: userId,
       content: payload.content,
       copies: payload.copies,

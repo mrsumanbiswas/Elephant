@@ -46,6 +46,7 @@ class _World {
   int memberFetches = 0;
   final Set<String> unreachable = {};
   bool membersFail = false;
+  void Function(String to)? onSend;
   DateTime now = DateTime(2026, 11, 29, 12);
 
   _Phone phone(String id) => phones[id] ??= _Phone(this, id);
@@ -70,6 +71,7 @@ class _Phone {
       },
       sendDirect: (to, text) async {
         if (world.unreachable.contains(to)) return false;
+        world.onSend?.call(to);
         final payload = MessagePayload.split(text).payload;
         if (payload != null) await world.phones[to]?.keys.handle(id, payload);
         return true;
@@ -174,6 +176,22 @@ void main() {
         greaterThan(afterFirst),
         reason: 'then it is fetched again',
       );
+    });
+
+    test('a key the server refused is handed over again', () async {
+      final alice = w.phone('alice'), bob = w.phone('bob');
+      w.phone('carol');
+      w.unreachable.add('carol');
+      await alice.send(g, 'one');
+      w.unreachable.clear();
+      // Bob's copy was refused after it went out.
+      await alice.encryption.keyNotDelivered(g, 'bob');
+      final sends = <String>[];
+      w.onSend = sends.add;
+      await alice.send(g, 'two');
+      expect(sends, containsAll(['bob', 'carol']));
+      expect(await alice.ledger.recipients(g), {'bob', 'carol'});
+      expect(await bob.read(g, 'alice', await alice.send(g, 'three')), 'three');
     });
 
     test('when the members can not be loaded, nothing is sent', () async {

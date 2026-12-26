@@ -15,6 +15,8 @@ import 'package:mobile/core/shared_contact.dart';
 import 'package:mobile/core/shared_location.dart';
 import 'package:mobile/services/group_encryption.dart';
 import 'package:mobile/services/group_keys.dart';
+import 'package:mobile/services/group_posting.dart';
+import 'package:mobile/services/chat/chat_sync_service.dart';
 import 'package:mobile/services/starred_messages.dart';
 import 'package:mobile/services/signal_service.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
@@ -84,11 +86,74 @@ class ActiveChatController extends ChangeNotifier {
   /// How long new messages in the open chat last: its latest timer message, in
   /// a group only an admin's.
   DisappearAfter get disappearAfter => _timer ??= currentTimer(
-    _activeChat,
+    _withTimers(_storedTimers, _activeChat),
     _myId,
     isGroup: isCurrentChatGroup,
     admins: _groupAdmins,
   );
+
+  /// The open chat's timer messages kept on this phone, which may be older
+  /// than any message that is loaded.
+  List<Message> _storedTimers = [];
+
+  /// Who may post in a group, and so whose timer counts. Tests replace it.
+  AdminsOnlyRule postingRule = AdminsOnlyRule.instance;
+
+  /// [stored] and [loaded] messages together, oldest first.
+  static List<Message> _withTimers(List<Message> stored, List<Message> loaded) {
+    if (stored.isEmpty) return loaded;
+    final byId = {
+      for (final m in stored) m.id: m,
+      for (final m in loaded)
+        if (timerOf(m.payload) != null) m.id: m,
+    };
+    return byId.values.toList()
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+  }
+
+  Future<List<Message>> _timerMessages(String chatId) async {
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final rows = await db.query(
+        'messages',
+        where:
+            'chat_id = ? COLLATE NOCASE AND content LIKE ? AND deleted_at IS NULL',
+        whereArgs: [chatId, '%elephant:v1:msg:%'],
+        orderBy: 'created_at ASC',
+      );
+      return [
+        for (final m in rows.map(Message.fromRow))
+          if (timerOf(m.payload) != null) m,
+      ];
+    } catch (e) {
+      debugPrint("Couldn't read a chat's timer: $e");
+      return const [];
+    }
+  }
+
+  /// How long a new message in [chatId] lasts, open or not. Null if it is a
+  /// group whose admins can't be learned now.
+  Future<DisappearAfter?> timerFor(
+    String chatId, {
+    required bool isGroup,
+  }) async {
+    final open = chatId == currentChatUserId;
+    final messages = _withTimers(
+      await _timerMessages(chatId),
+      open ? _activeChat : const [],
+    );
+    if (!messages.any((m) => timerOf(m.payload) != null)) {
+      return DisappearAfter.off;
+    }
+    Set<String>? admins;
+    if (isGroup) {
+      admins =
+          (open ? _groupAdmins : null) ??
+          (await postingRule.rightsIn(chatId))?.admins;
+      if (admins == null) return null;
+    }
+    return currentTimer(messages, _myId, isGroup: isGroup, admins: admins);
+  }
 
   /// Sets the open chat's timer by sending a timer message. Returns an error to
   /// show, or null on success.
@@ -324,6 +389,7 @@ class ActiveChatController extends ChangeNotifier {
 
     if (currentChatUserId != targetUid) {
       activeChat = [];
+      _storedTimers = [];
       isChatHistoryLoading = true;
       hasMoreMessages = true;
       chatOpenCount = 0;
@@ -357,6 +423,12 @@ class ActiveChatController extends ChangeNotifier {
     } catch (e) {
       debugPrint("Local cache read failed: $e");
     }
+    final timers = await _timerMessages(targetUid);
+    if (currentChatUserId == targetUid && timers.isNotEmpty) {
+      _storedTimers = timers;
+      _timer = null;
+      notifyListeners();
+    }
 
     try {
       final res = await _api.getChatHistory(targetUid, isGroup: isGroup);
@@ -364,15 +436,14 @@ class ActiveChatController extends ChangeNotifier {
         return;
       }
 
-      final page = await _decodeServerPage(
-        targetUid,
-        ApiService.dataList(res.data),
-      );
+      final rows = ApiService.dataList(res.data);
+      final page = await _decodeServerPage(targetUid, rows);
+      // Kept even if the chat was left meanwhile: a message is decrypted once.
+      await _cache(targetUid, page);
       if (currentChatUserId != targetUid) return;
 
-      hasMoreMessages = page.length >= ServerLimits.historyPageSize;
+      hasMoreMessages = rows.length >= ServerLimits.historyPageSize;
       _mergeLatestPage(page);
-      await _cache(targetUid, page);
 
       _ws.sendReadReceipt(
         receiverId: isGroup ? null : targetUid,
@@ -432,17 +503,15 @@ class ActiveChatController extends ChangeNotifier {
       );
       if (currentChatUserId != targetUid) return;
 
-      final page = await _decodeServerPage(
-        targetUid,
-        ApiService.dataList(res.data),
-      );
+      final rows = ApiService.dataList(res.data);
+      final page = await _decodeServerPage(targetUid, rows);
+      await _cache(targetUid, page);
       if (currentChatUserId != targetUid) return;
 
-      hasMoreMessages = page.length >= ServerLimits.historyPageSize;
+      hasMoreMessages = rows.length >= ServerLimits.historyPageSize;
       final knownIds = activeChat.map((m) => m.id).toSet();
       final older = page.where((m) => !knownIds.contains(m.id)).toList();
       activeChat = _withResolvedQuotes([...older, ...activeChat]);
-      await _cache(targetUid, older);
     } catch (e) {
       debugPrint("Failed to load older messages: $e");
       // Stop paging until Try again (or the chat is reopened); otherwise the
@@ -491,10 +560,10 @@ class ActiveChatController extends ChangeNotifier {
         targetUid,
         ApiService.dataList(res.data),
       );
+      await _cache(targetUid, page);
       if (currentChatUserId != targetUid) return;
 
       _mergeLatestPage(page);
-      await _cache(targetUid, page);
       notifyListeners();
     } catch (e) {
       debugPrint("Silent chat sync failed: $e");
@@ -564,7 +633,9 @@ class ActiveChatController extends ChangeNotifier {
         }
       }
 
-      result.add(msg.copyWith(content: content));
+      final read = msg.copyWith(content: content);
+      if (inGroup && !await postingRule.allows(chatId, read)) continue;
+      result.add(read);
     }
     // A history page can hold messages that never came to us live.
     _acknowledge(result);
@@ -786,11 +857,14 @@ class ActiveChatController extends ChangeNotifier {
 
     // A message in a chat with a timer disappears when it runs out. The timer
     // message itself stays, so there is a record of the change.
-    final life =
-        targetId == currentChatUserId &&
-            MessagePayload.split(cleanContent).payload?.kind != 'timer'
-        ? disappearAfter.duration
-        : null;
+    Duration? life;
+    if (MessagePayload.split(cleanContent).payload?.kind != 'timer') {
+      final timer = await timerFor(targetId, isGroup: isGroup);
+      if (timer == null) {
+        return ("Couldn't check who is in this group. Try again.", null);
+      }
+      life = timer.duration;
+    }
 
     final byteLimit = isGroup
         ? ServerLimits.maxGroupMessageBytes
@@ -925,6 +999,88 @@ class ActiveChatController extends ChangeNotifier {
       activeChat = [...activeChat, notice];
       notifyListeners();
     }
+  }
+
+  /// How often a group message may be refused before it is no longer tried.
+  static const int _maxGroupRefusals = 3;
+  final Map<String, int> _groupRefusals = {};
+
+  /// A message the server couldn't take: it shows as not sent, and is
+  /// encrypted again and sent when the connection is next made. One for a group
+  /// ([groupId]) that keeps being refused (we may no longer be allowed to post)
+  /// stays as not sent, without being tried again.
+  Future<void> holdUnsent(String messageId, {String? groupId}) async {
+    final refusals = groupId == null
+        ? 0
+        : _groupRefusals[messageId] = (_groupRefusals[messageId] ?? 0) + 1;
+    activeChat = [
+      for (final m in activeChat)
+        m.id == messageId ? m.copyWith(syncStatus: 'pending') : m,
+    ];
+    notifyListeners();
+    try {
+      final db = await DatabaseHelper.instance.database;
+      await db.update(
+        'messages',
+        {'sync_status': 'pending'},
+        where: 'id = ?',
+        whereArgs: [messageId],
+      );
+      await DatabaseHelper.instance.removeQueuedAction(messageId);
+      if (refusals > _maxGroupRefusals) return;
+      await DatabaseHelper.instance.queueAction(
+        messageId,
+        groupId == null
+            ? ChatSyncService.resendAction
+            : ChatSyncService.resendGroupAction,
+        {'messageId': messageId, 'groupId': groupId},
+      );
+    } catch (e) {
+      debugPrint("Couldn't keep an unsent message for later: $e");
+    }
+  }
+
+  /// Tries a held group message again. True when there is nothing left to do
+  /// with it: it was sent, or it is gone or ran out.
+  Future<bool> resendGroup(String messageId, String groupId) async {
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.query(
+      'messages',
+      where: 'id = ?',
+      whereArgs: [messageId],
+    );
+    if (rows.isEmpty) return true;
+    final message = Message.fromRow(rows.first);
+    final life = message.expiresAt?.difference(DateTime.now());
+    if (message.isDeleted || (life != null && life <= Duration.zero)) {
+      return true;
+    }
+    return _ws.emit(
+      WebSocketService.chatFrame(
+        messageId: messageId,
+        groupId: groupId,
+        content: await _groupPayload(groupId, message.content),
+        replyToMessageId: message.replyToMessageId,
+        silent: message.isAction,
+        expiresIn: life,
+      ),
+    );
+  }
+
+  /// Forgets the open chat, when the session ends.
+  void reset() {
+    _currentRequestId++;
+    currentChatUserId = null;
+    chatOpenCount = 0;
+    isPeerTyping = false;
+    isPeerOnline = false;
+    isCurrentChatGroup = false;
+    historyError = null;
+    _groupAdmins = null;
+    _storedTimers = [];
+    _groupRefusals.clear();
+    activeChat = [];
+    notifyListeners();
   }
 
   /// The server refused a message we sent (a group that needs encryption our

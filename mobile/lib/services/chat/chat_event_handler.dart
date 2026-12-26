@@ -7,7 +7,9 @@ import 'package:mobile/core/message_envelope.dart';
 import 'package:mobile/core/message_payload.dart';
 import 'package:mobile/services/group_encryption.dart';
 import 'package:mobile/services/group_keys.dart';
+import 'package:mobile/services/group_posting.dart';
 import 'package:mobile/services/signal_service.dart';
+import 'package:mobile/services/starred_messages.dart';
 import 'package:mobile/controllers/chat/active_chat_controller.dart';
 import 'package:mobile/controllers/chat/inbox_controller.dart';
 import '../../models/message.dart';
@@ -47,6 +49,17 @@ class ChatEventHandler {
   final Future<void> Function(String messageId, Map<String, List<int>> devices)?
   onDevicesChanged;
 
+  /// The server refused a direct message that didn't cover every device. Given
+  /// the message's id and who it was for.
+  final Future<void> Function(String messageId, String receiverId)?
+  onDirectRefused;
+
+  /// The server couldn't take a message. Given its id.
+  final Future<void> Function(String messageId)? onSendFailed;
+
+  /// Tries a held message again; true when nothing is left to do with it.
+  final Future<bool> Function(String messageId)? resendUnsent;
+
   /// The devices on our own account changed: one was linked or removed.
   final void Function()? onDeviceListChanged;
 
@@ -60,11 +73,19 @@ class ChatEventHandler {
     this.groupEncryption,
     this.onUpdateRequired,
     this.onDevicesChanged,
+    this.onDirectRefused,
+    this.onSendFailed,
+    this.resendUnsent,
     this.onDeviceListChanged,
+    AdminsOnlyRule? postingRule,
     void Function(List<String> messageIds)? acknowledge,
   }) {
     this.acknowledge = acknowledge ?? _ws.sendDelivered;
+    this.postingRule = postingRule ?? AdminsOnlyRule.instance;
   }
+
+  /// Who may post in an admins-only group.
+  late final AdminsOnlyRule postingRule;
 
   String get currentUserId => currentUserIdProvider();
 
@@ -163,6 +184,8 @@ class ChatEventHandler {
         // Someone joined or left: our group key has to follow.
         if (groupId != null && data['members_changed'] == true) {
           unawaited(_membersChanged(groupId));
+          // We may be the one who was removed, or added: the list says which.
+          unawaited(inboxController.loadInbox());
         }
         break;
       case 'devices_changed':
@@ -171,12 +194,37 @@ class ChatEventHandler {
       case 'error':
         if (data['error_code'] == 'update_required') {
           final id = data['message_id']?.toString() ?? '';
-          onUpdateRequired?.call(id, data['error']?.toString() ?? '');
+          // For a direct message it means "send a copy for every device".
+          final receiver = data['receiver_id']?.toString() ?? '';
+          if (receiver.isNotEmpty && _id(data['group_id']) == null) {
+            if (id.isNotEmpty) {
+              unawaited(
+                _guard(() async => onDirectRefused?.call(id, receiver)),
+              );
+            }
+          } else {
+            onUpdateRequired?.call(id, data['error']?.toString() ?? '');
+          }
+        } else if (data['error_code'] == 'send_failed') {
+          final id = data['message_id']?.toString() ?? '';
+          final groupId = _id(data['group_id']);
+          if (id.isNotEmpty) {
+            unawaited(
+              _guard(
+                () async => groupId != null
+                    ? await activeChatController.holdUnsent(
+                        id,
+                        groupId: groupId,
+                      )
+                    : await onSendFailed?.call(id),
+              ),
+            );
+          }
         } else if (data['error_code'] == 'devices_changed') {
           final id = data['message_id']?.toString() ?? '';
           final devices = _deviceLists(data['devices']);
           if (id.isNotEmpty && devices.isNotEmpty) {
-            unawaited(_resend(id, devices));
+            unawaited(_guard(() async => onDevicesChanged?.call(id, devices)));
           }
         }
         break;
@@ -198,11 +246,12 @@ class ChatEventHandler {
     return out;
   }
 
-  Future<void> _resend(String id, Map<String, List<int>> devices) async {
+  /// A refusal handled in the background mustn't take anything down with it.
+  Future<void> _guard(Future<void> Function() task) async {
     try {
-      await onDevicesChanged?.call(id, devices);
+      await task();
     } catch (e) {
-      debugPrint("Couldn't send a message again after devices changed: $e");
+      debugPrint("Couldn't send a refused message again: $e");
     }
   }
 
@@ -241,6 +290,7 @@ class ChatEventHandler {
         DateTime.now();
     // Update the screen first: a cache error shouldn't leave it on show.
     if (_isOpen(chatId)) activeChatController.applyDeletion(messageId, at);
+    unawaited(StarredMessages.instance.forget(messageId));
     try {
       await DatabaseHelper.instance.markMessageDeleted(messageId, at);
     } catch (e) {
@@ -306,6 +356,15 @@ class ChatEventHandler {
     // If it can't be read, keep the text we have rather than replace it with a
     // placeholder. The edit still shows up the next time history is loaded.
     if (MessageEnvelope.isUnreadable(content)) return;
+    // An action can't be edited into a message: in an admins-only group that
+    // would get a member's text past the rule.
+    if (_id(data['group_id']) != null &&
+        MessagePayload.split(content).payload?.isAction != true) {
+      final old = await _cachedText(messageId);
+      if (old != null && MessagePayload.split(old).payload?.isAction == true) {
+        return;
+      }
+    }
 
     // Stored with the server's own timestamp, so the same edit coming back in a
     // history page is recognised and isn't decrypted again.
@@ -348,12 +407,16 @@ class ChatEventHandler {
     final isSync = data['sync'] == true && _id(senderId) == _myId;
 
     final rawContent = data['content']?.toString() ?? '';
-    final content = await SignalService().decodeIncoming(
-      senderId,
-      rawContent,
-      groupId: _id(data['group_id']),
-      senderDevice: Message.fromJson(data).senderDevice,
-    );
+    // A message already read (a history load got there first) isn't decrypted
+    // again: the ratchet would refuse it.
+    final content =
+        await _cachedText(Message.fromJson(data).id) ??
+        await SignalService().decodeIncoming(
+          senderId,
+          rawContent,
+          groupId: _id(data['group_id']),
+          senderDevice: Message.fromJson(data).senderDevice,
+        );
 
     // A group key, or a request for one, from another member: handled here and
     // never shown. Only a direct message can carry one.
@@ -370,6 +433,15 @@ class ChatEventHandler {
         );
         return;
       }
+    }
+
+    final groupId = _id(data['group_id']);
+    if (groupId != null &&
+        !await postingRule.allows(
+          groupId,
+          Message.fromJson(data).copyWith(content: content),
+        )) {
+      return;
     }
 
     final isOpen = _isOpen(chatId);
@@ -430,6 +502,27 @@ class ChatEventHandler {
           _id(data['group_id']) != null &&
           mentionsUser(message.text, currentUserId),
     );
+  }
+
+  /// The readable text this phone already has for message [id], or null.
+  Future<String?> _cachedText(String id) async {
+    if (id.isEmpty) return null;
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final rows = await db.query(
+        'messages',
+        columns: ['content'],
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      final text = rows.isEmpty ? null : rows.first['content'] as String?;
+      return text == null || text.isEmpty || MessageEnvelope.isUnreadable(text)
+          ? null
+          : text;
+    } catch (e) {
+      debugPrint("Couldn't look up a message: $e");
+      return null;
+    }
   }
 
   Future<void> _handleReadReceipt(Map<String, dynamic> data) async {

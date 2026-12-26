@@ -105,7 +105,12 @@ class StarredMessages extends ChangeNotifier {
   /// The starred messages that are still on this phone, newest star first.
   Future<List<StarredEntry>> entries({String? chatId}) async {
     try {
-      return await _store.entries(chatId: chatId);
+      final entries = await _store.entries(chatId: chatId);
+      // One deleted for everyone has nothing left to show.
+      return [
+        for (final e in entries)
+          if (!e.message.isDeleted) e,
+      ];
     } catch (e) {
       debugPrint("Couldn't list starred messages: $e");
       return const [];
