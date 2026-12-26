@@ -2,6 +2,8 @@ package controllers
 
 import (
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 
 	"github.com/commandlinecoding/elephant/server/middlewares"
@@ -180,8 +182,14 @@ func HandleResetKeys(w http.ResponseWriter, r *http.Request) {
 		if respondIfBusy(w, err) {
 			return
 		}
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: err.Error()})
+		// 403, not 401: the app takes a 401 to mean its token ran out, and would
+		// refresh and send the password again.
+		if errors.Is(err, services.ErrWrongPassword) {
+			writeJSON(w, http.StatusForbidden, models.JSONResponse{Success: false, Error: err.Error()})
+			return
+		}
+		log.Printf("e2ee: couldn't reset keys: %v", err)
+		writeJSON(w, http.StatusInternalServerError, models.JSONResponse{Success: false, Error: "Couldn't reset your keys"})
 		return
 	}
 

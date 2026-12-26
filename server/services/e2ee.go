@@ -3,11 +3,21 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/commandlinecoding/elephant/server/config"
 	"github.com/commandlinecoding/elephant/server/models"
 	"github.com/commandlinecoding/elephant/server/repository"
 )
+
+// ErrWrongPassword wraps a password check that didn't pass.
+var ErrWrongPassword = errors.New("password check failed")
+
+// passwordError says what was wrong while still matching ErrWrongPassword.
+type passwordError string
+
+func (e passwordError) Error() string        { return string(e) }
+func (e passwordError) Is(target error) bool { return target == ErrWrongPassword }
 
 type E2EEService struct {
 	repo *repository.E2EERepository
@@ -78,12 +88,12 @@ func (s *E2EEService) ResetKeys(ctx context.Context, uid string, password string
 	query := `SELECT password_hash FROM users WHERE id = $1::uuid;`
 	err := config.DB.QueryRow(ctx, query, uid).Scan(&passwordHash)
 	if err != nil {
-		return errors.New("user account context not found")
+		return fmt.Errorf("couldn't load the account: %w", err)
 	}
 
 	if passwordHash != "" {
 		if password == "" {
-			return errors.New("password required for re-authentication")
+			return passwordError("password required for re-authentication")
 		}
 
 		match, err := VerifyPassword(password, passwordHash)
@@ -91,7 +101,7 @@ func (s *E2EEService) ResetKeys(ctx context.Context, uid string, password string
 			return err
 		}
 		if err != nil || !match {
-			return errors.New("invalid password re-authentication attempt")
+			return passwordError("invalid password re-authentication attempt")
 		}
 	}
 
