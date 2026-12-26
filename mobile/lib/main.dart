@@ -43,6 +43,7 @@ import 'controllers/call/group_call_controller.dart';
 import 'pages/call/call_page.dart';
 import 'pages/call/group_call_page.dart';
 import 'widgets/adaptive_shell.dart';
+import 'widgets/date_locale.dart';
 import 'services/calls/call_wiring.dart';
 import 'services/group_encryption.dart';
 import 'services/language_settings.dart';
@@ -271,13 +272,15 @@ class MyApp extends StatelessWidget {
                     : theme,
                 child: AnnotatedRegion<SystemUiOverlayStyle>(
                   value: theme.appBarTheme.systemOverlayStyle!,
-                  child: AppLockGate(
-                    // The lock screen sits above the app's navigator.
-                    onPanicWipe: () => panicWipe(
-                      context,
-                      navigator: appNavigatorKey.currentState,
+                  child: DateLocale(
+                    child: AppLockGate(
+                      // The lock screen sits above the app's navigator.
+                      onPanicWipe: () => panicWipe(
+                        context,
+                        navigator: appNavigatorKey.currentState,
+                      ),
+                      child: child!,
                     ),
-                    child: child!,
                   ),
                 ),
               ),
