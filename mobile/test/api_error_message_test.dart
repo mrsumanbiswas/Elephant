@@ -28,6 +28,29 @@ void main() {
       expect(message, contains('may need updating'));
     });
 
+    test('knows the JSON answer for a route the server lacks', () {
+      for (final (status, text) in [
+        (404, 'Route not found'),
+        (405, 'Method not allowed'),
+      ]) {
+        final message = ApiService.errorMessage(
+          _error(status, {'success': false, 'error': text}),
+        );
+        expect(message, contains('may need updating'));
+      }
+    });
+
+    test('keeps what the server says when there are too many requests', () {
+      expect(
+        ApiService.errorMessage(_error(429, {'error': 'wait an hour'})),
+        'Wait an hour',
+      );
+      expect(
+        ApiService.errorMessage(_error(429, '')),
+        'Too many requests. Please slow down.',
+      );
+    });
+
     test('falls back for other failures', () {
       final message = ApiService.errorMessage(
         _error(500, 'boom'),

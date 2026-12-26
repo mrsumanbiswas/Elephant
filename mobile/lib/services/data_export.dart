@@ -127,7 +127,7 @@ String accountExportProblem(Object error) {
       return '$lead The server allows a few exports at a time. Try again in a '
           'minute.';
     }
-    if ((status == 404 || status == 405) && error.response?.data is! Map) {
+    if (ApiService.isMissingRoute(error)) {
       return "$lead This server can't export account data yet.";
     }
     switch (error.type) {

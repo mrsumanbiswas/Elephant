@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:mobile/services/push/call_notifications.dart';
 import '../core/constants.dart';
 import 'auth_service.dart';
@@ -59,6 +60,11 @@ class ApiService {
   );
   final AuthService _auth = AuthService();
 
+  /// Lets a test answer requests in place of the server.
+  @visibleForTesting
+  set adapterForTests(HttpClientAdapter adapter) =>
+      _dio.httpClientAdapter = adapter;
+
   ApiService._internal() {
     _dio.interceptors.add(
       InterceptorsWrapper(
@@ -100,17 +106,18 @@ class ApiService {
   }) {
     if (error is DioException) {
       final status = error.response?.statusCode;
-      if (status == 429) return 'Too many requests. Please slow down.';
       final data = error.response?.data;
-      if (data is Map &&
+      final missing = isMissingRoute(error);
+      if (!missing &&
+          data is Map &&
           data['error'] is String &&
           (data['error'] as String).isNotEmpty) {
         final message = data['error'] as String;
         return message[0].toUpperCase() + message.substring(1);
       }
-      // A bare 404/405 (not our JSON envelope) means the route doesn't exist,
-      // i.e. the server is older than the app.
-      if ((status == 404 || status == 405) && data is! Map) {
+      if (status == 429) return 'Too many requests. Please slow down.';
+      // The server is older than the app.
+      if (missing) {
         return 'This server doesn\'t support that yet. It may need updating.';
       }
       switch (error.type) {
@@ -125,6 +132,17 @@ class ApiService {
       }
     }
     return fallback;
+  }
+
+  /// Whether the server has no such route: a bare 404/405, or the answer it
+  /// gives in JSON for an unknown path or method.
+  static bool isMissingRoute(DioException error) {
+    final status = error.response?.statusCode;
+    if (status != 404 && status != 405) return false;
+    final data = error.response?.data;
+    return data is! Map ||
+        data['error'] ==
+            (status == 404 ? 'Route not found' : 'Method not allowed');
   }
 
   /// Unwraps `{"success": true, "data": [...]}` into a list.
