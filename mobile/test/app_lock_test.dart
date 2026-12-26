@@ -380,6 +380,66 @@ void main() {
     });
   });
 
+  group('with a call screen open', () {
+    testWidgets('the lock lifts only while the call screen is on top', (
+      tester,
+    ) async {
+      final t = newLock();
+      AppLock.instance = t.lock;
+      addTearDown(() => AppLock.instance = AppLock());
+      await t.lock.setEnabled(true);
+      t.phone.pass = false;
+      t.lock.didLeave();
+      t.lock.didReturn();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          navigatorObservers: [CallRouteObserver()],
+          theme: AppThemes.getTheme(ThemeType.frost),
+          builder: (context, child) => AppLockGate(lock: t.lock, child: child!),
+          home: const Scaffold(body: Text('chats')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final locked = find.text('Elephant is locked');
+      Route<void> page(String? name) => MaterialPageRoute(
+        settings: RouteSettings(name: name),
+        builder: (_) => Scaffold(body: Text(name ?? 'a chat')),
+      );
+
+      navigator.currentState!.push(page('/call'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(locked, findsOneWidget, reason: 'still sliding in');
+      await tester.pumpAndSettle();
+      expect(locked, findsNothing);
+
+      showDialog<void>(
+        context: navigator.currentContext!,
+        builder: (_) => const Text('audio choice'),
+      );
+      await tester.pumpAndSettle();
+      expect(locked, findsNothing);
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+
+      navigator.currentState!.push(page(null));
+      await tester.pump();
+      expect(locked, findsOneWidget, reason: 'a chat over the call');
+      await tester.pumpAndSettle();
+
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(locked, findsNothing);
+
+      navigator.currentState!.pop();
+      await tester.pump();
+      expect(locked, findsOneWidget, reason: 'leaving the call');
+      await tester.pumpAndSettle();
+    });
+  });
+
   group('in settings', () {
     testWidgets('the switch turns it on, and says why when it can not', (
       tester,

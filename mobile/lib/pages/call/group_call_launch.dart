@@ -13,7 +13,7 @@ Future<String?> openGroupCall(
 ) async {
   final calls = GroupCallController.instance;
   if (calls == null) return null;
-  final navigator = Navigator.of(context);
+  final navigator = Navigator.of(context, rootNavigator: true);
   navigator.push(GroupCallPage.route(calls));
   // Already in it: the screen is all that was needed.
   if (calls.isShowing && calls.groupId == group.toLowerCase()) return null;

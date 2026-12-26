@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../../controllers/call/call_controller.dart';
-import '../../services/app_lock.dart';
 import '../../services/calls/call_log.dart';
 import '../../services/calls/call_media.dart';
 import '../../services/calls/picture_in_picture.dart';
@@ -86,7 +85,6 @@ class _CallPageState extends State<CallPage> {
     _pip.addListener(_onChange);
     // Answering shouldn't need unlocking the phone, or the app lock.
     _call.sounds.overLockScreen(true);
-    AppLock.instance.callScreenOpen.value = true;
     // The call may already have failed to start.
     WidgetsBinding.instance.addPostFrameCallback((_) => _onChange());
     // Redraws the call timer.
@@ -101,10 +99,7 @@ class _CallPageState extends State<CallPage> {
     _call.removeListener(_onChange);
     _pip.removeListener(_onChange);
     if (_pipAllowed) unawaited(_pip.allow(false));
-    // Leaving the call screen puts the app back behind the lock screen.
     _call.sounds.overLockScreen(false);
-    // Not while the tree is being torn down: the lock redraws on this.
-    Future.microtask(() => AppLock.instance.callScreenOpen.value = false);
     super.dispose();
   }
 

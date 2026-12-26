@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../controllers/call/group_call_controller.dart';
-import '../../services/app_lock.dart';
 import '../../services/calls/call_log.dart';
 import '../../themes/app_themes.dart';
 import '../../widgets/ui/avatar.dart';
@@ -38,7 +37,6 @@ class _GroupCallPageState extends State<GroupCallPage> {
     _call.addListener(_onChange);
     // Joining shouldn't need unlocking the phone, or the app lock.
     _call.sounds.overLockScreen(true);
-    AppLock.instance.callScreenOpen.value = true;
     WidgetsBinding.instance.addPostFrameCallback((_) => _onChange());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_call.phase == GroupCallPhase.inCall && mounted) setState(() {});
@@ -50,7 +48,6 @@ class _GroupCallPageState extends State<GroupCallPage> {
     _ticker?.cancel();
     _call.removeListener(_onChange);
     _call.sounds.overLockScreen(false);
-    Future.microtask(() => AppLock.instance.callScreenOpen.value = false);
     super.dispose();
   }
 

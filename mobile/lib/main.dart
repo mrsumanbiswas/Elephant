@@ -54,6 +54,8 @@ import 'widgets/ui/feedback.dart';
 /// Lets an incoming call open the call screen from anywhere in the app.
 final appNavigatorKey = GlobalKey<NavigatorState>();
 
+final _callRoutes = CallRouteObserver();
+
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   await Env.init();
@@ -244,6 +246,7 @@ class MyApp extends StatelessWidget {
         return MaterialApp(
           title: 'Elephant',
           navigatorKey: appNavigatorKey,
+          navigatorObservers: [_callRoutes],
           locale: LanguageSettings.instance.locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
