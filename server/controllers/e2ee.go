@@ -11,6 +11,10 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+// maxKeysBody is the most a key upload may be. A one-time prekey takes about
+// 70 bytes, and a phone holds a few hundred at most.
+const maxKeysBody = 1 << 20
+
 // ownDeviceID returns the id of the device making the request, which is the
 // only device a session may upload keys for or set features on. An empty id
 // means "this device". A session of one device can't touch another's keys, so
@@ -38,7 +42,7 @@ func HandleUploadE2EEKeys(w http.ResponseWriter, r *http.Request) {
 	uid, _ := r.Context().Value(middlewares.UserIDKey).(string)
 
 	var req models.UploadKeysReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxKeysBody)).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: "Malformatted JSON configuration payload structure"})
 		return

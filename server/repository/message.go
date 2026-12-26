@@ -34,7 +34,7 @@ func (r *MessageRepository) CreateMessage(ctx context.Context, senderID, receive
 		&msg.CreatedAt,
 	)
 	if err != nil {
-		return nil, err
+		return nil, foreignKeyAsUnknownPeer(err)
 	}
 	return &msg, nil
 }
