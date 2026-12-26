@@ -59,6 +59,11 @@ const phoneSettings = {
   'panic_wipe',
   'panic_wipe_ask_first',
   'panic_wipe_other_devices',
+  'app_language',
+  // Losing these would send the next sign-in around the proxy.
+  'socks_proxy_enabled',
+  'socks_proxy_host',
+  'socks_proxy_port',
 };
 
 /// Removes every saved setting except [phoneSettings].
