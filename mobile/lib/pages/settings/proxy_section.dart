@@ -29,59 +29,6 @@ class ProxyStatusChip extends StatelessWidget {
 class ProxySection extends StatelessWidget {
   const ProxySection({super.key});
 
-  Future<void> _editAddress(BuildContext context) async {
-    final s = ProxySettings.instance;
-    final host = TextEditingController(text: s.host);
-    final port = TextEditingController(text: '${s.port}');
-    String? error;
-    await showDialog<void>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('Proxy address'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: host,
-                decoration: const InputDecoration(labelText: 'Address'),
-              ),
-              TextField(
-                controller: port,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: 'Port',
-                  errorText: error,
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () async {
-                try {
-                  await s.set(
-                    enabled: s.enabled,
-                    host: host.text,
-                    port: int.tryParse(port.text.trim()) ?? -1,
-                  );
-                  if (context.mounted) Navigator.pop(context);
-                } on ArgumentError catch (e) {
-                  setState(() => error = '${e.message}');
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = ProxySettings.instance;
@@ -112,7 +59,10 @@ class ProxySection extends StatelessWidget {
                   icon: Icons.dns_outlined,
                   title: 'Proxy address',
                   subtitle: '${s.host}:${s.port}',
-                  onTap: () => _editAddress(context),
+                  onTap: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => const _ProxyAddressDialog(),
+                  ),
                 ),
                 ElephantTile(
                   icon: Icons.info_outline_rounded,
@@ -130,6 +80,74 @@ class ProxySection extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ProxyAddressDialog extends StatefulWidget {
+  const _ProxyAddressDialog();
+
+  @override
+  State<_ProxyAddressDialog> createState() => _ProxyAddressDialogState();
+}
+
+class _ProxyAddressDialogState extends State<_ProxyAddressDialog> {
+  late final _host = TextEditingController(text: ProxySettings.instance.host);
+  late final _port = TextEditingController(
+    text: '${ProxySettings.instance.port}',
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _host.dispose();
+    _port.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final settings = ProxySettings.instance;
+    try {
+      await settings.set(
+        enabled: settings.enabled,
+        host: _host.text,
+        port: int.tryParse(_port.text.trim()) ?? -1,
+      );
+      if (mounted) Navigator.pop(context);
+    } on ArgumentError catch (e) {
+      if (mounted) setState(() => _error = '${e.message}');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Proxy address'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _host,
+            decoration: const InputDecoration(labelText: 'Address'),
+          ),
+          TextField(
+            controller: _port,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: 'Port', errorText: _error),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(88, 44)),
+          onPressed: _save,
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

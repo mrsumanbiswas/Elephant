@@ -301,6 +301,28 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     });
 
+    testWidgets('trying again keeps what was typed since', (tester) async {
+      final (list, _) = await lists.create('Hikers', [ava, ben]);
+      final (chat, _) = await showBroadcast(tester, list!.id);
+      chat.unreachable.add('u-ben');
+
+      await tester.enterText(find.byType(TextField), 'Meet at 7');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      await tester.enterText(find.byType(TextField), 'Bring water');
+      chat.unreachable.clear();
+      await tester.tap(find.text('Try again'));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Bring water',
+      );
+      await tester.pump(const Duration(seconds: 5));
+    });
+
     testWidgets('nothing is sent for a blank message', (tester) async {
       final (list, _) = await lists.create('Hikers', [ava]);
       final (chat, _) = await showBroadcast(tester, list!.id);

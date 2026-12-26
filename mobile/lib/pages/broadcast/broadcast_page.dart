@@ -43,7 +43,9 @@ class _BroadcastPageState extends State<BroadcastPage> {
     final list = _list;
     final text = _text.text.trim();
     if (list == null || text.isEmpty || _sending) return;
-    await _deliver(list, text, {for (final m in list.members) m.id});
+    await _deliver(list, text, {
+      for (final m in list.members) m.id,
+    }, fromComposer: true);
   }
 
   Future<void> _retry() async {
@@ -56,8 +58,9 @@ class _BroadcastPageState extends State<BroadcastPage> {
   Future<void> _deliver(
     BroadcastList list,
     String text,
-    Set<String> recipients,
-  ) async {
+    Set<String> recipients, {
+    bool fromComposer = false,
+  }) async {
     setState(() => _sending = true);
     final targets = {
       for (final m in list.members)
@@ -85,7 +88,8 @@ class _BroadcastPageState extends State<BroadcastPage> {
     final sent = targets.length - failed.length;
     setState(() {
       _sending = false;
-      _text.clear();
+      // Only what was just sent is cleared; anything typed since stays.
+      if (fromComposer && _text.text.trim() == text) _text.clear();
       _unsent = failed.isEmpty ? null : (text: text, to: failed.keys.toSet());
     });
     if (failed.isEmpty) {

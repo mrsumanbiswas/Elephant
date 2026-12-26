@@ -435,7 +435,11 @@ class _RestoreDialogState extends State<_RestoreDialog> {
               FilteringTextInputFormatter.allow(RegExp(r'[0-9 -]')),
             ],
             onChanged: (_) => setState(() {}),
-            onSubmitted: (v) => Navigator.pop(context, v),
+            onSubmitted: (v) {
+              if (BackupCodec.normalize(v).isNotEmpty) {
+                Navigator.pop(context, v);
+              }
+            },
             decoration: InputDecoration(
               hintText: '12345 67890 …',
               errorText: widget.error,
@@ -450,6 +454,7 @@ class _RestoreDialogState extends State<_RestoreDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(88, 44)),
           onPressed: BackupCodec.normalize(_text.text).isEmpty
               ? null
               : () => Navigator.pop(context, _text.text),

@@ -595,6 +595,18 @@ void main() {
       expect(reloads, 0);
     });
 
+    testWidgets('Enter does nothing until there is a passphrase', (
+      tester,
+    ) async {
+      await show(tester);
+      files.picked = await backupFor(tester);
+      await tester.tap(find.text('Restore from a backup'));
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('Restore this backup'), findsOne);
+    });
+
     testWidgets('explains a backup from another account', (tester) async {
       await show(tester);
       files.picked = await backupFor(tester, userId: 'someone-else');
