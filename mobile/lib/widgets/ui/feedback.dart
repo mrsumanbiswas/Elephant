@@ -5,6 +5,11 @@ import 'package:mobile/widgets/ui/surfaces.dart';
 void showSnack(BuildContext context, String message, {bool isError = false}) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
+  // Snack bars are light on the dark themes and dark on the light ones, so the
+  // error red is picked for the bar, not for the page.
+  final errorColor = context.theme.brightness == Brightness.dark
+      ? const Color(0xFFD92D3A)
+      : const Color(0xFFFF6B7A);
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -12,11 +17,7 @@ void showSnack(BuildContext context, String message, {bool isError = false}) {
         content: Row(
           children: [
             if (isError) ...[
-              Icon(
-                Icons.error_outline_rounded,
-                color: context.colors.error,
-                size: 20,
-              ),
+              Icon(Icons.error_outline_rounded, color: errorColor, size: 20),
               const SizedBox(width: 10),
             ],
             Expanded(child: Text(message)),
@@ -156,7 +157,9 @@ Future<bool> confirmAction(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('Cancel'),
+          child: Text(
+            MaterialLocalizations.of(dialogContext).cancelButtonLabel,
+          ),
         ),
         FilledButton(
           style: destructive
@@ -186,11 +189,59 @@ Future<String?> promptText(
   bool obscure = false,
   int? maxLength,
 }) {
-  final controller = TextEditingController(text: initialValue);
   return showDialog<String>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(title),
+    builder: (_) => _PromptDialog(
+      title: title,
+      message: message,
+      initialValue: initialValue,
+      hint: hint,
+      confirmLabel: confirmLabel,
+      obscure: obscure,
+      maxLength: maxLength,
+    ),
+  );
+}
+
+/// The dialog of [promptText]. It owns the text controller, so the controller
+/// lasts until the closing animation is over.
+class _PromptDialog extends StatefulWidget {
+  final String title;
+  final String? message;
+  final String initialValue;
+  final String hint;
+  final String confirmLabel;
+  final bool obscure;
+  final int? maxLength;
+
+  const _PromptDialog({
+    required this.title,
+    required this.message,
+    required this.initialValue,
+    required this.hint,
+    required this.confirmLabel,
+    required this.obscure,
+    required this.maxLength,
+  });
+
+  @override
+  State<_PromptDialog> createState() => _PromptDialogState();
+}
+
+class _PromptDialogState extends State<_PromptDialog> {
+  late final _controller = TextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final message = widget.message;
+    return AlertDialog(
+      title: Text(widget.title),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -200,27 +251,27 @@ Future<String?> promptText(
             const SizedBox(height: Insets.lg),
           ],
           TextField(
-            controller: controller,
+            controller: _controller,
             autofocus: true,
-            obscureText: obscure,
-            maxLength: maxLength,
-            decoration: InputDecoration(hintText: hint),
-            onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+            obscureText: widget.obscure,
+            maxLength: widget.maxLength,
+            decoration: InputDecoration(hintText: widget.hint),
+            onSubmitted: (value) => Navigator.pop(context, value.trim()),
           ),
         ],
       ),
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('Cancel'),
+          onPressed: () => Navigator.pop(context),
+          child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
         ),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size(88, 44)),
-          onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
-          child: Text(confirmLabel),
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: Text(widget.confirmLabel),
         ),
       ],
-    ),
-  );
+    );
+  }
 }

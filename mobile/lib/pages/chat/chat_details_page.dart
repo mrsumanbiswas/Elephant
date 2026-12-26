@@ -147,6 +147,7 @@ class _ChatDetailsPageState extends State<ChatDetailsPage> {
           'Use this if messages from $_name fail to decrypt, for example after they reinstalled the app. '
           'A new session is created and their current safety number is trusted.',
       confirmLabel: 'Reset',
+      destructive: true,
     );
     if (!confirmed || !mounted) return;
 

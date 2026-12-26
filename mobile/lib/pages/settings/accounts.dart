@@ -73,7 +73,7 @@ Future<void> _deleteAccount(BuildContext context, String username) async {
   final error = await context.read<AuthState>().deleteAccount();
   if (!context.mounted) return;
   if (error != null) {
-    showSnack(context, error);
+    showSnack(context, error, isError: true);
     return;
   }
   await signOut(context);

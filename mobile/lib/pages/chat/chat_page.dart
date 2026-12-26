@@ -208,7 +208,11 @@ class _ChatPageState extends State<ChatPage> {
     final messages = _shown;
     final index = messages.indexWhere((m) => m.id == messageId);
     if (index == -1 || !_scroll.isAttached) {
-      showSnack(context, 'That message is further back than what\'s loaded.');
+      showSnack(
+        context,
+        'That message is further back than what\'s loaded.',
+        isError: true,
+      );
       return;
     }
 
@@ -603,7 +607,11 @@ class _ChatPageState extends State<ChatPage> {
         .where((m) => m.userId.toLowerCase() == id)
         .firstOrNull;
     if (member == null) {
-      showSnack(context, 'That person is no longer in this group.');
+      showSnack(
+        context,
+        'That person is no longer in this group.',
+        isError: true,
+      );
       return;
     }
     Navigator.push(
@@ -1001,7 +1009,9 @@ class _ChatPageState extends State<ChatPage> {
         break;
       }
     }
-    if (mounted) showSnack(context, "Couldn't find that message");
+    if (mounted) {
+      showSnack(context, "Couldn't find that message", isError: true);
+    }
   }
 
   Future<void> _toggleStar(Message message) async {

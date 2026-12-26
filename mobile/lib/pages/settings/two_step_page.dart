@@ -395,6 +395,7 @@ class _TurnOffDialogState extends State<_TurnOffDialog> {
           style: FilledButton.styleFrom(
             backgroundColor: context.colors.error,
             foregroundColor: context.colors.onError,
+            minimumSize: const Size(88, 44),
           ),
           onPressed: _ready
               ? () => Navigator.pop(context, (

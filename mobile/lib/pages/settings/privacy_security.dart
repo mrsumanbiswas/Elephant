@@ -151,6 +151,7 @@ class _PrivacySecuritySettingsPageState
           'Deletes every encrypted session on this device. New sessions are created automatically '
           'the next time you message each contact. Your chat history stays.',
       confirmLabel: 'Reset',
+      destructive: true,
     );
     if (!confirmed || !mounted) return;
     await SignalService().clearAllSessions();
