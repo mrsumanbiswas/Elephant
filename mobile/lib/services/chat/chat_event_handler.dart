@@ -184,6 +184,8 @@ class ChatEventHandler {
         // Someone joined or left: our group key has to follow.
         if (groupId != null && data['members_changed'] == true) {
           unawaited(_membersChanged(groupId));
+          // We may be the one who was removed, or added: the list says which.
+          unawaited(inboxController.loadInbox());
         }
         break;
       case 'devices_changed':
@@ -205,8 +207,18 @@ class ChatEventHandler {
           }
         } else if (data['error_code'] == 'send_failed') {
           final id = data['message_id']?.toString() ?? '';
+          final groupId = _id(data['group_id']);
           if (id.isNotEmpty) {
-            unawaited(_guard(() async => onSendFailed?.call(id)));
+            unawaited(
+              _guard(
+                () async => groupId != null
+                    ? await activeChatController.holdUnsent(
+                        id,
+                        groupId: groupId,
+                      )
+                    : await onSendFailed?.call(id),
+              ),
+            );
           }
         } else if (data['error_code'] == 'devices_changed') {
           final id = data['message_id']?.toString() ?? '';

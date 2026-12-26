@@ -1001,9 +1001,18 @@ class ActiveChatController extends ChangeNotifier {
     }
   }
 
-  /// A message the server couldn't take yet: it shows as not sent, and is
-  /// encrypted again and sent when the connection is next made.
-  Future<void> holdUnsent(String messageId) async {
+  /// How often a group message may be refused before it is no longer tried.
+  static const int _maxGroupRefusals = 3;
+  final Map<String, int> _groupRefusals = {};
+
+  /// A message the server couldn't take: it shows as not sent, and is
+  /// encrypted again and sent when the connection is next made. One for a group
+  /// ([groupId]) that keeps being refused (we may no longer be allowed to post)
+  /// stays as not sent, without being tried again.
+  Future<void> holdUnsent(String messageId, {String? groupId}) async {
+    final refusals = groupId == null
+        ? 0
+        : _groupRefusals[messageId] = (_groupRefusals[messageId] ?? 0) + 1;
     activeChat = [
       for (final m in activeChat)
         m.id == messageId ? m.copyWith(syncStatus: 'pending') : m,
@@ -1018,14 +1027,44 @@ class ActiveChatController extends ChangeNotifier {
         whereArgs: [messageId],
       );
       await DatabaseHelper.instance.removeQueuedAction(messageId);
+      if (refusals > _maxGroupRefusals) return;
       await DatabaseHelper.instance.queueAction(
         messageId,
-        ChatSyncService.resendAction,
-        {'messageId': messageId},
+        groupId == null
+            ? ChatSyncService.resendAction
+            : ChatSyncService.resendGroupAction,
+        {'messageId': messageId, 'groupId': groupId},
       );
     } catch (e) {
       debugPrint("Couldn't keep an unsent message for later: $e");
     }
+  }
+
+  /// Tries a held group message again. True when there is nothing left to do
+  /// with it: it was sent, or it is gone or ran out.
+  Future<bool> resendGroup(String messageId, String groupId) async {
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.query(
+      'messages',
+      where: 'id = ?',
+      whereArgs: [messageId],
+    );
+    if (rows.isEmpty) return true;
+    final message = Message.fromRow(rows.first);
+    final life = message.expiresAt?.difference(DateTime.now());
+    if (message.isDeleted || (life != null && life <= Duration.zero)) {
+      return true;
+    }
+    return _ws.emit(
+      WebSocketService.chatFrame(
+        messageId: messageId,
+        groupId: groupId,
+        content: await _groupPayload(groupId, message.content),
+        replyToMessageId: message.replyToMessageId,
+        silent: message.isAction,
+        expiresIn: life,
+      ),
+    );
   }
 
   /// Forgets the open chat, when the session ends.
@@ -1039,6 +1078,7 @@ class ActiveChatController extends ChangeNotifier {
     historyError = null;
     _groupAdmins = null;
     _storedTimers = [];
+    _groupRefusals.clear();
     activeChat = [];
     notifyListeners();
   }

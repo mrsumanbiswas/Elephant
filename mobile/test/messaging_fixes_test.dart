@@ -5,12 +5,14 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart';
 import 'package:mobile/controllers/chat/active_chat_controller.dart';
+import 'package:mobile/controllers/chat/group_details_controller.dart';
 import 'package:mobile/controllers/chat/inbox_controller.dart';
 import 'package:mobile/core/constants.dart';
 import 'package:mobile/core/device_notice.dart';
 import 'package:mobile/core/disappearing.dart';
 import 'package:mobile/core/message_envelope.dart';
 import 'package:mobile/core/message_payload.dart';
+import 'package:mobile/models/group.dart';
 import 'package:mobile/models/inbox_item.dart';
 import 'package:mobile/models/message.dart';
 import 'package:mobile/services/api_services.dart';
@@ -29,6 +31,7 @@ import 'fake_db.dart';
 /// Answers every request with [body].
 class _Server implements HttpClientAdapter {
   Object body = const {'success': true, 'data': []};
+  int status = 200;
 
   @override
   Future<ResponseBody> fetch(
@@ -37,7 +40,7 @@ class _Server implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async => ResponseBody.fromString(
     jsonEncode(body),
-    200,
+    status,
     headers: {
       Headers.contentTypeHeader: [Headers.jsonContentType],
     },
@@ -216,6 +219,51 @@ void main() {
         db.rows('action_queue').single['action_type'],
         ChatSyncService.resendAction,
       );
+    });
+  });
+
+  group('a group we were removed from', () {
+    test('forgets its members when they are refused', () async {
+      server
+        ..status = 403
+        ..body = {'success': false, 'error': 'Not a member'};
+      final controller = GroupDetailsController()
+        ..debugSetInfo(Group.fromJson({'id': 'g', 'admins_only': true}));
+      await controller.refreshInfo('g');
+      expect(controller.adminsOnlyIn('g'), isFalse);
+    });
+
+    test('a refused post shows as not sent and stops being tried', () async {
+      store('g', _message('m1', 'hello', sender: 'me'));
+      final chat = ActiveChatController();
+      final handler = ChatEventHandler(
+        inboxController: InboxController(),
+        activeChatController: chat,
+        currentUserIdProvider: () => 'me',
+        acknowledge: (_) {},
+        onSendFailed: (_) async => fail('not a direct message'),
+      );
+      Future<void> refuse() async {
+        await handler.handleIncomingEvent({
+          'type': 'error',
+          'error_code': 'send_failed',
+          'message_id': 'm1',
+          'group_id': 'g',
+        });
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      await refuse();
+      expect(db.rows('messages').single['sync_status'], 'pending');
+      expect(
+        db.rows('action_queue').single['action_type'],
+        ChatSyncService.resendGroupAction,
+      );
+      for (var i = 0; i < 3; i++) {
+        await refuse();
+      }
+      expect(db.rows('action_queue'), isEmpty);
+      expect(db.rows('messages'), hasLength(1));
     });
   });
 

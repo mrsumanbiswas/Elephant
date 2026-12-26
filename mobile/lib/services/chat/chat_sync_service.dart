@@ -14,6 +14,7 @@ class ChatSyncService {
   /// A queued message that is encrypted again when it is sent, because what
   /// was made for it before was refused.
   static const String resendAction = 'resend_chat';
+  static const String resendGroupAction = 'resend_group_chat';
 
   Future<void> processOfflineQueue(
     String currentUserId, {
@@ -40,9 +41,15 @@ class ChatSyncService {
         final payload = jsonDecode(action['payload'] as String);
 
         bool sent = false;
-        if (type == resendAction) {
+        if (type == resendAction || type == resendGroupAction) {
           try {
-            sent = await resend?.call(actionId) ?? false;
+            sent = type == resendAction
+                ? await resend?.call(actionId) ?? false
+                : await activeChatController?.resendGroup(
+                        actionId,
+                        payload['groupId'],
+                      ) ??
+                      false;
           } catch (e) {
             debugPrint("Couldn't send $actionId again: $e");
           }
