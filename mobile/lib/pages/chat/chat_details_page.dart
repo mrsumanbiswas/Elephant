@@ -1137,9 +1137,7 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
                 ? Center(
                     child: Text(
                       search.error ??
-                          (typed
-                              ? 'No users found'
-                              : 'Search for people to add'),
+                          (typed ? 'No one found' : 'Search for people to add'),
                       style: TextStyle(color: context.colors.onSurfaceVariant),
                     ),
                   )
@@ -1163,6 +1161,7 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
                                 ),
                               )
                             : IconButton.filledTonal(
+                                tooltip: 'Add $name',
                                 icon: const Icon(Icons.add_rounded),
                                 onPressed: () => _add(id, name),
                               ),

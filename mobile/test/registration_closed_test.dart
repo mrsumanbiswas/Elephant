@@ -181,12 +181,13 @@ void main() {
       await show(tester, auth);
       await tester.tap(find.text('Register'));
       await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Create account'), findsOneWidget);
+      // The tab and the form's button.
+      expect(find.text('Register'), findsNWidgets(2));
 
       health.body = _health('closed');
       await tester.runAsync(auth.refreshRegistrationStatus);
       await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Create account'), findsNothing);
+      expect(find.text('Register'), findsNothing);
       expect(find.text('Sign in'), findsWidgets);
     });
   });

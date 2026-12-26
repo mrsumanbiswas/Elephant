@@ -249,7 +249,7 @@ class _LoginPageState extends State<LoginPage> {
           ),
           const SizedBox(height: Insets.xl),
           PrimaryButton(
-            label: registering ? 'Create account' : 'Sign in',
+            label: registering ? 'Register' : 'Sign in',
             isLoading: auth.isLoading,
             onPressed: _submit,
           ),

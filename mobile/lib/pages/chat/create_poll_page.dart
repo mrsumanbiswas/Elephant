@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/poll.dart';
 import '../../themes/app_themes.dart';
 import '../../widgets/ui/components.dart';
+import 'package:mobile/widgets/ui/surfaces.dart';
 
 /// Writes a poll: a question, 2–10 options, and whether people can pick more
 /// than one. Pops with the [PollData] to send.
@@ -60,7 +61,7 @@ class _CreatePollPageState extends State<CreatePollPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: ElephantAppBar(
         title: const Text('New poll'),
         actions: [
           TextButton(onPressed: _send, child: const Text('Send')),

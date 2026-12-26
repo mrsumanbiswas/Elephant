@@ -6,6 +6,7 @@ import 'package:mobile/themes/app_themes.dart';
 import 'package:mobile/widgets/home_page_widgets.dart';
 import 'package:mobile/widgets/ui/components.dart';
 import 'package:provider/provider.dart';
+import 'package:mobile/widgets/ui/surfaces.dart';
 
 /// The row at the top of the chat list that opens [MessageRequestsPage].
 class MessageRequestsRow extends StatelessWidget {
@@ -74,7 +75,7 @@ class MessageRequestsPage extends StatelessWidget {
     final requests = inbox.requests;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Message requests')),
+      appBar: const ElephantAppBar(title: Text('Message requests')),
       body: ListView(
         children: [
           Padding(

@@ -11,6 +11,7 @@ import 'package:mobile/themes/app_themes.dart';
 import 'package:mobile/widgets/ui/avatar.dart';
 import 'package:mobile/widgets/ui/feedback.dart';
 import 'package:provider/provider.dart';
+import 'package:mobile/widgets/ui/surfaces.dart';
 
 /// A broadcast list: write once, and the message goes to each person on their
 /// own, end-to-end encrypted. They don't see each other, and their replies
@@ -128,12 +129,12 @@ class _BroadcastPageState extends State<BroadcastPage> {
         final list = _list;
         if (list == null) {
           return Scaffold(
-            appBar: AppBar(),
+            appBar: const ElephantAppBar(),
             body: Center(child: Text(context.l10n.broadcastListGone)),
           );
         }
         return Scaffold(
-          appBar: AppBar(
+          appBar: ElephantAppBar(
             title: Text(list.name),
             actions: [
               PopupMenuButton<String>(

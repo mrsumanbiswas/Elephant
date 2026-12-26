@@ -45,6 +45,7 @@ class ReactionPicker extends StatelessWidget {
             label: 'More reactions',
             excludeSemantics: true,
             child: IconButton.filledTonal(
+              tooltip: 'More reactions',
               onPressed: () => Navigator.pop(context, reactMorePrefix),
               icon: const Icon(Icons.add_rounded),
             ),

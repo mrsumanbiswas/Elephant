@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:mobile/widgets/ui/surfaces.dart';
 
 import '../../controllers/chat/inbox_controller.dart';
 import '../../core/shared_contact.dart';
@@ -42,7 +43,7 @@ class _ContactPickerPageState extends State<ContactPickerPage> {
     ];
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Share a contact')),
+      appBar: const ElephantAppBar(title: Text('Share a contact')),
       body: Column(
         children: [
           Padding(
