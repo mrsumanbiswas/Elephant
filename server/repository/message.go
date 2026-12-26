@@ -119,6 +119,9 @@ func (r *MessageRepository) GetChatHistory(ctx context.Context, userA string, de
 		}
 		history = append(history, m)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return history, nil
 }
 
@@ -275,6 +278,9 @@ func (r *MessageRepository) GetConversations(ctx context.Context, userID string,
 			return nil, err
 		}
 		list = append(list, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return list, nil
 }

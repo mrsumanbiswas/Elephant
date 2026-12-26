@@ -62,6 +62,9 @@ func (r *GroupRepository) ListByUser(ctx context.Context, userID string) ([]mode
 		}
 		groups = append(groups, g)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return groups, nil
 }
 
@@ -132,6 +135,9 @@ func (r *GroupRepository) GetGroupMembers(ctx context.Context, groupID string) (
 		}
 		members = append(members, uid)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return members, nil
 }
 
@@ -191,6 +197,9 @@ func (r *GroupRepository) GetGroupMessages(ctx context.Context, groupID, readerI
 		}
 		history = append(history, m)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return history, nil
 }
 
@@ -217,6 +226,9 @@ func (r *GroupRepository) GetMembersDetails(ctx context.Context, groupID string)
 			return nil, err
 		}
 		members = append(members, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return members, nil
 }
