@@ -163,6 +163,19 @@ func (t *callTable) lookup(callID, userID string) *call {
 func (t *callTable) end(cl *call) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.endLocked(cl)
+}
+
+// endRinging is end for a call nobody has answered. Deciding both under one
+// lock means a call answered a moment ago is left alone.
+func (t *callTable) endRinging(cl *call) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return !cl.answered && t.endLocked(cl)
+}
+
+// endLocked does the work of end. The caller holds t.mu.
+func (t *callTable) endLocked(cl *call) bool {
 	if t.byID[cl.id] != cl {
 		return false
 	}
@@ -231,10 +244,7 @@ func (cl *call) toCallee(msgType, content, reason string) bool {
 }
 
 func (t *callTable) ringTimedOut(cl *call) {
-	t.mu.Lock()
-	answered := cl.answered
-	t.mu.Unlock()
-	if answered || !t.end(cl) {
+	if !t.endRinging(cl) {
 		return
 	}
 	sendCallEventToDevice(cl.caller, cl.callerDevice, "call_hangup", cl.id, "", 0, "", reasonTimeout)
@@ -270,7 +280,7 @@ func (t *callTable) tellCallee(cl *call, reason string) {
 // decline.
 func DeclineCall(userID, callID string) bool {
 	cl := calls.lookup(callID, userID)
-	if cl == nil || cl.answered || cl.silent || !strings.EqualFold(userID, cl.callee) || !calls.end(cl) {
+	if cl == nil || cl.silent || !strings.EqualFold(userID, cl.callee) || !calls.endRinging(cl) {
 		return false
 	}
 	sendCallEventToDevice(cl.caller, cl.callerDevice, "call_hangup", cl.id, userID, 0, "", reasonDeclined)

@@ -14,17 +14,19 @@ import (
 	"github.com/commandlinecoding/elephant/server/services"
 )
 
-// twoFactorFailure answers an error from a two-step step: a wrong code is 401,
-// too many are 429 with when to try again, and a sign-in step that ran out
-// is 401 too.
-func twoFactorFailure(w http.ResponseWriter, err error) {
+// twoFactorFailure answers an error from a two-step step: a wrong code is
+// wrongCode, too many are 429 with when to try again, and a sign-in step that
+// ran out is wrongCode too. wrongCode is 401 while signing in, and 403 for
+// someone signed in: the app takes a 401 there to mean its token ran out, and
+// would refresh and send the code again.
+func twoFactorFailure(w http.ResponseWriter, err error, wrongCode int) {
 	var locked *services.TwoFactorLockedError
 	switch {
 	case errors.As(err, &locked):
 		w.Header().Set("Retry-After", strconv.Itoa(int(time.Until(locked.Until).Seconds())+1))
 		writeJSON(w, http.StatusTooManyRequests, models.JSONResponse{Success: false, Error: locked.Error()})
 	case errors.Is(err, services.ErrTwoFactorInvalid), errors.Is(err, services.ErrChallengeInvalid):
-		writeJSON(w, http.StatusUnauthorized, models.JSONResponse{Success: false, Error: err.Error()})
+		writeJSON(w, wrongCode, models.JSONResponse{Success: false, Error: err.Error()})
 	case errors.Is(err, services.ErrTwoFactorNotAvailable), errors.Is(err, services.ErrTwoFactorNotStarted):
 		writeJSON(w, http.StatusBadRequest, models.JSONResponse{Success: false, Error: err.Error()})
 	case errors.Is(err, services.ErrTwoFactorAlreadyOn):
@@ -53,7 +55,7 @@ func HandleLoginTwoFactor(w http.ResponseWriter, r *http.Request) {
 	}
 	user, tokens, err := services.NewAuthService().CompleteTwoFactor(r.Context(), req.Challenge, req.Code, req.DeviceName)
 	if err != nil {
-		twoFactorFailure(w, err)
+		twoFactorFailure(w, err, http.StatusUnauthorized)
 		return
 	}
 	writeJSON(w, http.StatusOK, models.JSONResponse{Success: true, Data: map[string]interface{}{
@@ -71,7 +73,7 @@ func twoFactorUser(r *http.Request) string {
 func HandleTwoFactorStatus(w http.ResponseWriter, r *http.Request) {
 	enabled, left, err := services.NewAuthService().TwoFactorStatus(r.Context(), twoFactorUser(r))
 	if err != nil {
-		twoFactorFailure(w, err)
+		twoFactorFailure(w, err, http.StatusForbidden)
 		return
 	}
 	writeJSON(w, http.StatusOK, models.JSONResponse{Success: true, Data: map[string]interface{}{
@@ -90,7 +92,7 @@ func HandleTwoFactorSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	secret, uri, err := services.NewAuthService().BeginTwoFactor(r.Context(), uid, username)
 	if err != nil {
-		twoFactorFailure(w, err)
+		twoFactorFailure(w, err, http.StatusForbidden)
 		return
 	}
 	writeJSON(w, http.StatusOK, models.JSONResponse{Success: true, Data: map[string]string{
@@ -115,7 +117,7 @@ func HandleTwoFactorEnable(w http.ResponseWriter, r *http.Request) {
 	}
 	codes, err := services.NewAuthService().EnableTwoFactor(r.Context(), twoFactorUser(r), req.Code)
 	if err != nil {
-		twoFactorFailure(w, err)
+		twoFactorFailure(w, err, http.StatusForbidden)
 		return
 	}
 	writeJSON(w, http.StatusOK, models.JSONResponse{Success: true, Data: map[string]interface{}{
@@ -133,10 +135,10 @@ func HandleTwoFactorDisable(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := services.NewAuthService().DisableTwoFactor(r.Context(), twoFactorUser(r), req.Password, req.Code); err != nil {
 		if err.Error() == "invalid password" {
-			writeJSON(w, http.StatusUnauthorized, models.JSONResponse{Success: false, Error: "That password isn't right"})
+			writeJSON(w, http.StatusForbidden, models.JSONResponse{Success: false, Error: "That password isn't right"})
 			return
 		}
-		twoFactorFailure(w, err)
+		twoFactorFailure(w, err, http.StatusForbidden)
 		return
 	}
 	writeJSON(w, http.StatusOK, models.JSONResponse{Success: true})

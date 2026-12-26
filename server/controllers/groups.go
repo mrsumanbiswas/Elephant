@@ -25,9 +25,14 @@ func HandleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	uid, _ := r.Context().Value(middlewares.UserIDKey).(string)
 
 	var req CreateGroupReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: "Invalid payload group name configuration"})
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if !validGroupName(req.Name) {
+		writeJSON(w, http.StatusBadRequest, models.JSONResponse{Success: false, Error: errGroupName})
 		return
 	}
 
@@ -115,7 +120,7 @@ func HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: "Failed to drop target user from channel"})
 		return
 	}
-	go services.Hub.GroupMembersChanged(groupID)
+	go services.Hub.GroupMembersChanged(groupID, targetUserID)
 
 	_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: true, Data: "Member detached from group context cleanly"})
 }
@@ -177,7 +182,7 @@ func HandleLeaveGroup(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: "Failed to leave the group"})
 		return
 	}
-	go services.Hub.GroupMembersChanged(groupID)
+	go services.Hub.GroupMembersChanged(groupID, uid)
 
 	_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: true, Data: "You have left the group"})
 }
@@ -207,7 +212,13 @@ type UpdateGroupReq struct {
 const (
 	maxGroupName        = 100
 	maxGroupDescription = 500
+	errGroupName        = "A group name has 1 to 100 characters"
 )
+
+// validGroupName reports whether a trimmed group name has an allowed length.
+func validGroupName(name string) bool {
+	return name != "" && utf8.RuneCountInString(name) <= maxGroupName
+}
 
 // HandleUpdateGroup handles PATCH /api/groups/{id} (admins): the group's name,
 // description, and whether only admins may send messages.
@@ -223,8 +234,8 @@ func HandleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
-		if name == "" || utf8.RuneCountInString(name) > maxGroupName {
-			writeJSON(w, http.StatusBadRequest, models.JSONResponse{Success: false, Error: "A group name has 1 to 100 characters"})
+		if !validGroupName(name) {
+			writeJSON(w, http.StatusBadRequest, models.JSONResponse{Success: false, Error: errGroupName})
 			return
 		}
 		req.Name = &name

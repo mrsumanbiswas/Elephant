@@ -3,6 +3,7 @@ package controllers
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,6 +16,10 @@ import (
 	"github.com/commandlinecoding/elephant/server/services"
 	"github.com/go-chi/chi/v5"
 )
+
+// Body limits for the routes that carry a message. An app sends one text of a
+// few kilobytes, encrypted.
+const maxMessageBody = 64 << 10
 
 type SendMessageReq struct {
 	ReceiverID       string `json:"receiver_id"`
@@ -33,7 +38,7 @@ func HandleSendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req SendMessageReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMessageBody)).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: "Invalid json payload structure"})
 		return
@@ -42,6 +47,12 @@ func HandleSendMessage(w http.ResponseWriter, r *http.Request) {
 	if req.ReceiverID == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: "Receiver identity token required"})
+		return
+	}
+
+	if !uuidPattern.MatchString(req.ReceiverID) ||
+		(req.ReplyToMessageID != "" && !uuidPattern.MatchString(req.ReplyToMessageID)) {
+		writeJSON(w, http.StatusBadRequest, models.JSONResponse{Success: false, Error: "Invalid receiver or message ID"})
 		return
 	}
 
@@ -72,9 +83,17 @@ func HandleSendMessage(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: true, Data: msg})
 		return
 	}
+	if errors.Is(err, services.ErrInvalidMessage) {
+		writeJSON(w, http.StatusBadRequest, models.JSONResponse{Success: false, Error: err.Error()})
+		return
+	}
+	if errors.Is(err, repository.ErrUnknownPeer) {
+		writeJSON(w, http.StatusNotFound, models.JSONResponse{Success: false, Error: "User not found"})
+		return
+	}
 	if err != nil {
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: err.Error()})
+		log.Printf("messages: couldn't send: %v", err)
+		writeJSON(w, http.StatusInternalServerError, models.JSONResponse{Success: false, Error: "Failed to send the message"})
 		return
 	}
 
@@ -215,14 +234,13 @@ func HandleEditMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	msgID := chi.URLParam(r, "id")
-	if msgID == "" {
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: "Message ID required"})
+	if !uuidPattern.MatchString(msgID) {
+		writeJSON(w, http.StatusBadRequest, models.JSONResponse{Success: false, Error: "Invalid message ID"})
 		return
 	}
 
 	var req EditMessageReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMessageBody)).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: "Invalid json payload structure"})
 		return
@@ -239,8 +257,8 @@ func HandleEditMessage(w http.ResponseWriter, r *http.Request) {
 	msg, err := repo.GetMessageByID(r.Context(), msgID)
 	if err != nil {
 		if strings.Contains(err.Error(), "db error") {
-			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: err.Error()})
+			log.Printf("messages: couldn't load a message to edit: %v", err)
+			writeJSON(w, http.StatusInternalServerError, models.JSONResponse{Success: false, Error: "Failed to update message"})
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)

@@ -86,11 +86,11 @@ func TestAnExpiredMessageCannotBeQuoted(t *testing.T) {
 	repo := NewMessageRepository()
 	alice, bob := contactTestUser(t, "alice"), contactTestUser(t, "bob")
 	id := sendMsg(t, alice, bob, "secret plan", time.Now().Add(-time.Hour))
-	if q, err := repo.GetMessagePreview(ctx, id); err != nil || q == nil {
+	if q, err := repo.GetQuote(ctx, id, alice, bob, ""); err != nil || q == nil {
 		t.Fatalf("a live message can be quoted: %v %v", q, err)
 	}
 	setExpiry(t, id, time.Now().Add(-time.Second))
-	if q, err := repo.GetMessagePreview(ctx, id); err == nil && q != nil {
+	if q, err := repo.GetQuote(ctx, id, alice, bob, ""); err == nil && q != nil {
 		t.Errorf("an expired message was quoted: %+v", q)
 	}
 }

@@ -4,17 +4,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/commandlinecoding/elephant/server/services"
 )
 
 // A page the server can't give exactly is refused before anything is read,
 // so these need no database.
 func TestABadExportPageIsRefused(t *testing.T) {
-	tokens, err := services.GenerateTokenPair("00000000-0000-0000-0000-000000000001")
-	if err != nil {
-		t.Fatal(err)
-	}
+	token := legacyAccessToken(t, "00000000-0000-0000-0000-000000000001")
 	for _, path := range []string{
 		"/api/users/me/export?limit=0",
 		"/api/users/me/export?limit=2001",
@@ -28,7 +23,7 @@ func TestABadExportPageIsRefused(t *testing.T) {
 		"/api/users/me/export/messages?after=bm8gc3BhY2U",
 	} {
 		req := httptest.NewRequest("GET", path, nil)
-		req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		newTestRouter().ServeHTTP(w, req)
 		if w.Code != http.StatusBadRequest {

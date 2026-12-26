@@ -3,11 +3,13 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/commandlinecoding/elephant/server/models"
 	"github.com/commandlinecoding/elephant/server/repository"
+	"github.com/jackc/pgx/v5"
 )
 
 type AuthService struct {
@@ -99,36 +101,49 @@ func (s *AuthService) Login(ctx context.Context, username, password, deviceName 
 	return user, pairs, nil
 }
 
+// The reasons a refresh token is refused. Any other error from Refresh is the
+// server's trouble, and the token may still be good.
+var (
+	ErrRefreshInvalid = errors.New("invalid or altered refresh token payload")
+	ErrRefreshRevoked = errors.New("refresh token expired or revoked")
+)
+
 func (s *AuthService) Refresh(ctx context.Context, oldRefreshToken, deviceName string) (*TokenPair, error) {
-	uid, err := VerifyAccessToken(oldRefreshToken)
+	uid, err := ParseRefreshToken(oldRefreshToken)
 	if err != nil {
-		return nil, errors.New("invalid or altered refresh token payload")
+		return nil, ErrRefreshInvalid
 	}
 
 	tokenRepo := repository.NewRefreshTokenRepository()
 	oldHash := HashToken(oldRefreshToken)
 
 	dbUID, sessionID, err := tokenRepo.GetValidToken(ctx, oldHash)
-	if err != nil || dbUID != uid {
-		return nil, errors.New("refresh token expired or revoked")
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrRefreshRevoked
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to check the refresh token: %w", err)
+	}
+	if dbUID != uid {
+		return nil, ErrRefreshRevoked
 	}
 
 	// The database knows the session, even for a token issued before
 	// sessions existed.
 	newPairs, err := GenerateSessionTokens(uid, sessionID)
 	if err != nil {
-		return nil, errors.New("failed to regenerate token chain")
+		return nil, fmt.Errorf("failed to regenerate token chain: %w", err)
 	}
 
 	newHash := HashToken(newPairs.RefreshToken)
 	newExpiry := time.Now().Add(7 * 24 * time.Hour)
 	ok, err := tokenRepo.Rotate(ctx, oldHash, newHash, newExpiry, CleanDeviceName(deviceName))
 	if err != nil {
-		return nil, errors.New("failed to process rotated token registration")
+		return nil, fmt.Errorf("failed to process rotated token registration: %w", err)
 	}
 	if !ok {
 		// Signed out, or used a second time, between the check and now.
-		return nil, errors.New("refresh token expired or revoked")
+		return nil, ErrRefreshRevoked
 	}
 
 	return newPairs, nil

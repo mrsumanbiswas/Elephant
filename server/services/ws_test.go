@@ -760,3 +760,19 @@ func TestADisappearingMessageIsStoredAndRelayedWithItsTime(t *testing.T) {
 		t.Error("a reply to a message lost the expiry")
 	}
 }
+
+func TestARemovedMemberIsToldAboutTheChange(t *testing.T) {
+	db := pushTestDB(t)
+	admin, gone := newTestUser(t), newTestUser(t)
+	group, err := repository.NewGroupRepository().Create(context.Background(), "Removal", admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(context.Background(), "DELETE FROM groups WHERE id = $1::uuid", group.ID) })
+
+	phone := connect(t, gone)
+	Hub.GroupMembersChanged(group.ID, gone)
+	if got := phone.read(t, "group_updated"); got["group_id"] != group.ID || got["members_changed"] != true {
+		t.Errorf("told %v", got)
+	}
+}

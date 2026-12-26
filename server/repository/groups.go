@@ -25,7 +25,7 @@ func (r *GroupRepository) Create(ctx context.Context, name, creatorID string) (*
 	defer tx.Rollback(ctx)
 
 	var g models.Group
-	query := `INSERT INTO groups (name, created_by) VALUES ($1, $2) RETURNING id, name, created_by, created_at, description, admins_only;`
+	query := `INSERT INTO groups (name, created_by) VALUES ($1, $2) RETURNING id, name, COALESCE(created_by::text, ''), created_at, description, admins_only;`
 	err = tx.QueryRow(ctx, query, name, creatorID).Scan(&g.ID, &g.Name, &g.CreatedBy, &g.CreatedAt, &g.Description, &g.AdminsOnly)
 	if err != nil {
 		return nil, err
@@ -42,7 +42,7 @@ func (r *GroupRepository) Create(ctx context.Context, name, creatorID string) (*
 
 func (r *GroupRepository) ListByUser(ctx context.Context, userID string) ([]models.Group, error) {
 	query := `
-		SELECT g.id, g.name, g.created_by, g.created_at, g.description, g.admins_only
+		SELECT g.id, g.name, COALESCE(g.created_by::text, ''), g.created_at, g.description, g.admins_only
 		FROM groups g
 		JOIN group_members gm ON g.id = gm.group_id
 		WHERE gm.user_id = $1
@@ -61,6 +61,9 @@ func (r *GroupRepository) ListByUser(ctx context.Context, userID string) ([]mode
 			return nil, err
 		}
 		groups = append(groups, g)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return groups, nil
 }
@@ -81,9 +84,38 @@ func (r *GroupRepository) AddMember(ctx context.Context, groupID, userID string)
 	return err
 }
 
+// RemoveMember takes someone out of a group. If that leaves the group with no
+// admin, the member who has been in it longest becomes one.
 func (r *GroupRepository) RemoveMember(ctx context.Context, groupID, userID string) error {
-	query := `DELETE FROM group_members WHERE group_id = $1 AND user_id = $2;`
-	_, err := config.DB.Exec(ctx, query, groupID, userID)
+	tx, err := config.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// One change of members at a time, or two admins leaving together would
+	// each count on the other.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM groups WHERE id = $1::uuid FOR UPDATE;`, groupID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM group_members WHERE group_id = $1::uuid AND user_id = $2::uuid;`, groupID, userID); err != nil {
+		return err
+	}
+	if err := keepAnAdmin(ctx, tx, groupID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// keepAnAdmin promotes the longest standing member of a group that has no
+// admin.
+func keepAnAdmin(ctx context.Context, tx pgx.Tx, groupID string) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE group_members SET role = 'admin'
+		WHERE group_id = $1::uuid
+		  AND user_id = (SELECT user_id FROM group_members WHERE group_id = $1::uuid ORDER BY joined_at, user_id LIMIT 1)
+		  AND NOT EXISTS (SELECT 1 FROM group_members WHERE group_id = $1::uuid AND role = 'admin');
+	`, groupID)
 	return err
 }
 
@@ -103,6 +135,9 @@ func (r *GroupRepository) GetGroupMembers(ctx context.Context, groupID string) (
 		}
 		members = append(members, uid)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return members, nil
 }
 
@@ -114,7 +149,13 @@ func (r *GroupRepository) GetGroupMessages(ctx context.Context, groupID, readerI
 			m.id, m.sender_id, m.sender_device, m.content, m.created_at, m.edited_at, m.reply_to_message_id, m.deleted_at,
 			q.sender_id AS quoted_sender_id, q.content AS quoted_content, m.expires_at, m.silent
 		FROM messages m
-		LEFT JOIN messages q ON m.reply_to_message_id = q.id
+		-- A quote comes from this group only, and not from a message that has
+		-- disappeared or that the reader joined too late to have.
+		LEFT JOIN messages q ON m.reply_to_message_id = q.id AND q.group_id = m.group_id
+		  AND (q.expires_at IS NULL OR q.expires_at > NOW())
+		  AND ($5::boolean = FALSE OR q.created_at >= COALESCE(
+			(SELECT joined_at FROM group_members WHERE group_id = $1::uuid AND user_id = $4::uuid),
+			'infinity'))
 		WHERE m.group_id = $1::uuid AND m.created_at < $2
 		  AND (m.expires_at IS NULL OR m.expires_at > NOW())
 		  AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = $4::uuid)
@@ -156,6 +197,9 @@ func (r *GroupRepository) GetGroupMessages(ctx context.Context, groupID, readerI
 		}
 		history = append(history, m)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return history, nil
 }
 
@@ -183,11 +227,14 @@ func (r *GroupRepository) GetMembersDetails(ctx context.Context, groupID string)
 		}
 		members = append(members, m)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return members, nil
 }
 
 func (r *GroupRepository) GetByID(ctx context.Context, groupID string) (*models.Group, error) {
-	query := `SELECT id, name, created_by, created_at, description, admins_only FROM groups WHERE id = $1;`
+	query := `SELECT id, name, COALESCE(created_by::text, ''), created_at, description, admins_only FROM groups WHERE id = $1;`
 	var g models.Group
 	err := config.DB.QueryRow(ctx, query, groupID).Scan(&g.ID, &g.Name, &g.CreatedBy, &g.CreatedAt, &g.Description, &g.AdminsOnly)
 	if err != nil {
@@ -219,7 +266,7 @@ func (r *GroupRepository) Update(ctx context.Context, groupID string, c GroupCha
 			description = COALESCE($3::text, description),
 			admins_only = COALESCE($4::boolean, admins_only)
 		WHERE id = $1::uuid
-		RETURNING id, name, created_by, created_at, description, admins_only;
+		RETURNING id, name, COALESCE(created_by::text, ''), created_at, description, admins_only;
 	`, groupID, c.Name, c.Description, c.AdminsOnly).Scan(
 		&g.ID, &g.Name, &g.CreatedBy, &g.CreatedAt, &g.Description, &g.AdminsOnly)
 	if err != nil {

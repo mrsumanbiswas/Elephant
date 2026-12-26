@@ -107,6 +107,7 @@ func (h *WSHub) PublishGroupDeleted(groupID, deletedBy string, members []string)
 		"deleted_by": deletedBy,
 	})
 	h.sendToUsers(members, deletedBy, bytes)
+	groupCalls.endForGroup(groupID, members)
 }
 
 // PublishDelivered tells each sender which of their messages reached

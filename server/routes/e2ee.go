@@ -17,5 +17,7 @@ func E2EERoute(router chi.Router) {
 	router.Post("/verify", controllers.HandleSetVerification)
 	router.Get("/verify/{userId}", controllers.HandleGetVerificationStatus)
 
-	router.Post("/reset", controllers.HandleResetKeys)
+	// Each attempt checks a password.
+	resetLimiter := middlewares.NewRateLimiter(1.0/5, 10).WithMessage("Too many attempts. Please wait a moment and try again.")
+	router.With(resetLimiter.Limit).Post("/reset", controllers.HandleResetKeys)
 }

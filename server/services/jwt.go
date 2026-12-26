@@ -54,6 +54,7 @@ func GenerateSessionTokens(uid, sessionID string) (*TokenPair, error) {
 	// jti makes every refresh token different, even two issued in the same
 	// second. Without it a rotated token could equal the one it replaces.
 	rtkClaims := jwt.MapClaims{
+		"typ": refreshTokenType,
 		"sub": uid,
 		"sid": sessionID,
 		"jti": NewSessionID(),
@@ -73,39 +74,72 @@ func GenerateSessionTokens(uid, sessionID string) (*TokenPair, error) {
 	}, nil
 }
 
-// VerifyAccessToken returns the user a token was issued to.
+// refreshTokenType is the "typ" claim of a refresh token. Access tokens have
+// none.
+const refreshTokenType = "refresh"
+
+// VerifyAccessToken returns the user an access token was issued to.
 func VerifyAccessToken(tokenStr string) (string, error) {
 	uid, _, err := ParseToken(tokenStr)
 	return uid, err
 }
 
-// ParseToken checks a token and returns its user and its session. The session
-// is empty for a token issued before sessions existed.
+// ParseToken checks an access token and returns its user and its session. The
+// session is empty for a token issued before sessions existed.
 func ParseToken(tokenStr string) (uid, sessionID string, err error) {
+	claims, uid, err := parseClaims(tokenStr)
+	if err != nil {
+		return "", "", err
+	}
+	// A refresh token is not an access token. Ones issued before "typ" are
+	// told apart by "jti", which only refresh tokens carry.
+	_, typed := claims["typ"]
+	_, unique := claims["jti"]
+	if typed || unique {
+		return "", "", fmt.Errorf("invalid token claim structure")
+	}
+	sid, _ := claims["sid"].(string)
+	return uid, sid, nil
+}
+
+// ParseRefreshToken checks a refresh token and returns its user. One issued
+// before "typ" existed has none; the stored hash is what tells it from any
+// other token.
+func ParseRefreshToken(tokenStr string) (string, error) {
+	claims, uid, err := parseClaims(tokenStr)
+	if err != nil {
+		return "", err
+	}
+	if typ, typed := claims["typ"]; typed && typ != refreshTokenType {
+		return "", fmt.Errorf("invalid token claim structure")
+	}
+	return uid, nil
+}
+
+// parseClaims checks a token's signature and lifetime and returns what it says.
+func parseClaims(tokenStr string) (jwt.MapClaims, string, error) {
 	token, err := jwt.Parse(tokenStr, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
 		return []byte(env.JWT_SECRET), nil
 	})
-
 	if err != nil {
-		return "", "", err
+		return nil, "", err
 	}
 
-	if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
-		uid, ok := claims["sub"].(string)
-		if !ok {
-			return "", "", fmt.Errorf("invalid token claim structure")
-		}
-		// A token made for another purpose (the step between a password and a
-		// two-step code) is not a sign-in.
-		if _, special := claims["purpose"]; special {
-			return "", "", fmt.Errorf("invalid token claim structure")
-		}
-		sid, _ := claims["sid"].(string)
-		return uid, sid, nil
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok || !token.Valid {
+		return nil, "", fmt.Errorf("invalid token status")
 	}
-
-	return "", "", fmt.Errorf("invalid token status")
+	uid, ok := claims["sub"].(string)
+	if !ok {
+		return nil, "", fmt.Errorf("invalid token claim structure")
+	}
+	// A token made for another purpose (the step between a password and a
+	// two-step code) is not a sign-in.
+	if _, special := claims["purpose"]; special {
+		return nil, "", fmt.Errorf("invalid token claim structure")
+	}
+	return claims, uid, nil
 }

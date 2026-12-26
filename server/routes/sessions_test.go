@@ -300,11 +300,12 @@ func TestTokensCarryTheirSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tok := range []string{pair.AccessToken, pair.RefreshToken} {
-		uid, sid, err := services.ParseToken(tok)
-		if err != nil || uid != "00000000-0000-0000-0000-000000000001" || sid != pair.SessionID || sid == "" {
-			t.Errorf("ParseToken = %q, %q, %v", uid, sid, err)
-		}
+	uid, sid, err := services.ParseToken(pair.AccessToken)
+	if err != nil || uid != "00000000-0000-0000-0000-000000000001" || sid != pair.SessionID || sid == "" {
+		t.Errorf("ParseToken = %q, %q, %v", uid, sid, err)
+	}
+	if uid, err := services.ParseRefreshToken(pair.RefreshToken); err != nil || uid != "00000000-0000-0000-0000-000000000001" {
+		t.Errorf("ParseRefreshToken = %q, %v", uid, err)
 	}
 }
 

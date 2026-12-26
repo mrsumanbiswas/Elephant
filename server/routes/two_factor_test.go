@@ -115,8 +115,8 @@ func TestSettingUpTwoStepSignIn(t *testing.T) {
 	}
 
 	// A wrong code doesn't turn it on.
-	if code, _ := callJSON(t, "POST", "/api/users/me/2fa/enable", token, map[string]string{"code": "000000"}); code != http.StatusUnauthorized {
-		t.Errorf("a wrong code: %d, want 401", code)
+	if code, _ := callJSON(t, "POST", "/api/users/me/2fa/enable", token, map[string]string{"code": "000000"}); code != http.StatusForbidden {
+		t.Errorf("a wrong code: %d, want 403", code)
 	}
 	_, resp = callJSON(t, "GET", "/api/users/me/2fa", token, nil)
 	if data(t, resp)["enabled"] != false {
@@ -308,11 +308,11 @@ func TestTurningItOffNeedsThePasswordAndACode(t *testing.T) {
 		c, _ := callJSON(t, "POST", "/api/users/me/2fa/disable", f.token, map[string]string{"password": password, "code": code})
 		return c
 	}
-	if c := off("not the password", f.code(1)); c != http.StatusUnauthorized {
-		t.Errorf("a wrong password: %d, want 401", c)
+	if c := off("not the password", f.code(1)); c != http.StatusForbidden {
+		t.Errorf("a wrong password: %d, want 403", c)
 	}
-	if c := off(goodPassword, "000000"); c != http.StatusUnauthorized {
-		t.Errorf("a wrong code: %d, want 401", c)
+	if c := off(goodPassword, "000000"); c != http.StatusForbidden {
+		t.Errorf("a wrong code: %d, want 403", c)
 	}
 	if c := off(goodPassword, ""); c != http.StatusBadRequest {
 		t.Errorf("no code: %d, want 400", c)

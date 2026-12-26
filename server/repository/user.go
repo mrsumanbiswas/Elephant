@@ -217,14 +217,37 @@ func (r *UserRepository) CreateOAuthUser(ctx context.Context, username, email, d
 // DeleteUser removes the account. ON DELETE CASCADE removes its messages,
 // group memberships, devices, prekeys, refresh tokens and verifications.
 func (r *UserRepository) DeleteUser(ctx context.Context, id string) error {
-	tag, err := config.DB.Exec(ctx, `DELETE FROM users WHERE id = $1;`, id)
+	tx, err := config.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `
+		SELECT id::text FROM groups
+		WHERE id IN (SELECT group_id FROM group_members WHERE user_id = $1::uuid)
+		ORDER BY id FOR UPDATE;
+	`, id)
+	if err != nil {
+		return err
+	}
+	groups, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1::uuid;`, id)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
 	}
-	return nil
+	for _, groupID := range groups {
+		if err := keepAnAdmin(ctx, tx, groupID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // UpdateDisplayName sets a user's display name and returns the updated user.

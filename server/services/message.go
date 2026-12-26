@@ -17,6 +17,9 @@ import (
 // should answer as if it was sent and must not send a push ping.
 var ErrDroppedForBlock = errors.New("dropped: the receiver blocked the sender")
 
+// ErrInvalidMessage wraps what is wrong with a message as sent.
+var ErrInvalidMessage = errors.New("invalid message")
+
 type MessageService struct {
 	repo *repository.MessageRepository
 }
@@ -30,10 +33,10 @@ func NewMessageService() *MessageService {
 func (s *MessageService) SendMessage(ctx context.Context, senderID, receiverID, content, replyToMessageID string, senderDevice int) (msg *models.Message, isRequest bool, err error) {
 	content = strings.TrimSpace(content)
 	if content == "" {
-		return nil, false, errors.New("message content cannot be empty")
+		return nil, false, fmt.Errorf("%w: message content cannot be empty", ErrInvalidMessage)
 	}
 	if senderID == receiverID {
-		return nil, false, errors.New("cannot send a message to yourself")
+		return nil, false, fmt.Errorf("%w: cannot send a message to yourself", ErrInvalidMessage)
 	}
 	if IsBlockedBy(ctx, receiverID, senderID) {
 		return &models.Message{

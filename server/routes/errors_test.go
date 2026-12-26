@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/commandlinecoding/elephant/server/models"
-	"github.com/commandlinecoding/elephant/server/services"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -21,11 +20,8 @@ func newTestRouter() http.Handler {
 }
 
 func TestUnknownRoutesAndMethodsReturnJSON(t *testing.T) {
-	tokens, err := services.GenerateTokenPair("00000000-0000-0000-0000-000000000001")
-	if err != nil {
-		t.Fatal(err)
-	}
-	auth := "Bearer " + tokens.AccessToken
+	token := legacyAccessToken(t, "00000000-0000-0000-0000-000000000001")
+	auth := "Bearer " + token
 
 	cases := []struct {
 		name, method, path, auth string

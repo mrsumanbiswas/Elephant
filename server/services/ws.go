@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -448,14 +449,20 @@ func (h *WSHub) Disconnect(userID string) {
 
 // GroupUpdated tells the live members of a group that its details changed (its
 // name, description or who may post), so their apps load them again.
-func (h *WSHub) GroupUpdated(groupID string) { h.announceGroup(groupID, false) }
+func (h *WSHub) GroupUpdated(groupID string) { h.announceGroup(groupID, false, nil) }
 
 // GroupMembersChanged is GroupUpdated for a change in who is in the group. The
 // frame says so (members_changed), because apps then load the members and
-// rotate or share their group keys.
-func (h *WSHub) GroupMembersChanged(groupID string) { h.announceGroup(groupID, true) }
+// rotate or share their group keys. removed are people who are no longer in
+// it, who are told too.
+func (h *WSHub) GroupMembersChanged(groupID string, removed ...string) {
+	h.announceGroup(groupID, true, removed)
+}
 
-func (h *WSHub) announceGroup(groupID string, membersChanged bool) {
+func (h *WSHub) announceGroup(groupID string, membersChanged bool, removed []string) {
+	for _, id := range removed {
+		groupCalls.expel(groupID, id)
+	}
 	members, err := repository.NewGroupRepository().GetGroupMembers(context.Background(), groupID)
 	if err != nil {
 		log.Printf("Group update not announced, couldn't load members: %v", err)
@@ -466,6 +473,11 @@ func (h *WSHub) announceGroup(groupID string, membersChanged bool) {
 		frame["members_changed"] = true
 	}
 	bytes, _ := json.Marshal(frame)
+	for _, id := range removed {
+		if !slices.ContainsFunc(members, func(m string) bool { return strings.EqualFold(m, id) }) {
+			members = append(members, id)
+		}
+	}
 	h.sendToUsers(members, "", bytes)
 }
 
@@ -521,24 +533,36 @@ func expiryFor(seconds int, sent time.Time) *time.Time {
 	return &t
 }
 
-// storeChat saves a chat event as a message. A client-chosen message ID is
-// kept, which makes a re-sent message idempotent with the sender's own copy.
+// storeChat saves a chat event as a message.
 func storeChat(ctx context.Context, msg models.WSMessage, senderDevice int) error {
-	_, err := config.DB.Exec(ctx, `
-		INSERT INTO messages (sender_id, receiver_id, group_id, content, id, reply_to_message_id, silent, expires_at, sender_device)
-		VALUES (
-			$1::uuid,
-			NULLIF($2, '')::uuid,
-			NULLIF($3, '')::uuid,
-			$4,
-			COALESCE(NULLIF($5, '')::uuid, gen_random_uuid()),
-			NULLIF($6, '')::uuid,
-			$7,
-			$8::timestamptz,
-			$9
-		)`,
-		msg.SenderID, msg.ReceiverID, msg.GroupID, msg.Content, msg.MessageID, msg.ReplyToMessageID, msg.Silent, msg.ExpiresAt, senderDevice)
-	return err
+	return repository.StoreChat(ctx, msg, senderDevice)
+}
+
+// saveChat saves a chat event, with its copies if it came with one per device.
+// A variable so tests can run the hub without a database.
+var saveChat = func(ctx context.Context, msg models.WSMessage, plan *copyPlan, senderDevice int) error {
+	if plan == nil {
+		return storeChat(ctx, msg, senderDevice)
+	}
+	msg.Content = plan.Content
+	return repository.StoreChatCopies(ctx, msg, senderDevice, plan.ContentDevice, plan.Others())
+}
+
+// sendFailedFrame is what the sender is told when a message wasn't accepted.
+func sendFailedFrame(msg models.WSMessage) []byte {
+	m := map[string]interface{}{
+		"type":       "error",
+		"error_code": "send_failed",
+		"error":      "That message couldn't be sent",
+		"message_id": msg.MessageID,
+	}
+	if msg.GroupID != "" {
+		m["group_id"] = msg.GroupID
+	} else {
+		m["receiver_id"] = msg.ReceiverID
+	}
+	b, _ := json.Marshal(m)
+	return b
 }
 
 func (c *WSClient) ReadPump() {
@@ -568,7 +592,7 @@ func (c *WSClient) ReadPump() {
 		}
 		// Only call setup may use the larger limit.
 		// A chat message with a copy for each device is bigger by design.
-		if len(bytes) > maxMessageSize && !isCallSignal(incoming.Type) && !(incoming.Type == "chat" && len(incoming.Copies) > 0) {
+		if len(bytes) > maxMessageSize && !isCallSignal(incoming.Type) && !(incoming.Type == "chat" && incoming.GroupID == "" && len(incoming.Copies) > 0) {
 			continue
 		}
 		if handleCallMessage(c, incoming) {
@@ -599,10 +623,9 @@ func (c *WSClient) ReadPump() {
 			outboundBytes, _ := json.Marshal(incoming)
 
 			if incoming.GroupID != "" {
-				groupRepo := repository.NewGroupRepository()
-				members, err := groupRepo.GetGroupMembers(context.Background(), incoming.GroupID)
-				if err != nil {
-					log.Printf("Failed to resolve group membership for typing indicator: %v", err)
+				// Only a member can show as typing in a group.
+				members, ok := isMember(context.Background(), incoming.GroupID, c.UserID)
+				if !ok {
 					continue
 				}
 				Hub.sendToUsers(members, c.UserID, outboundBytes)
@@ -626,6 +649,10 @@ func (c *WSClient) ReadPump() {
 			shareRead := serr == nil && settings.ReadReceipts
 
 			if incoming.GroupID != "" {
+				members, ok := isMember(context.Background(), incoming.GroupID, c.UserID)
+				if !ok {
+					continue
+				}
 				go func(groupID, userID string) {
 					err := msgRepo.UpdateGroupLastRead(context.Background(), groupID, userID)
 					if err != nil {
@@ -633,9 +660,7 @@ func (c *WSClient) ReadPump() {
 					}
 				}(incoming.GroupID, c.UserID)
 
-				groupRepo := repository.NewGroupRepository()
-				members, err := groupRepo.GetGroupMembers(context.Background(), incoming.GroupID)
-				if err == nil && shareRead {
+				if shareRead {
 					Hub.sendToUsers(members, c.UserID, outboundBytes)
 				}
 			} else if !blockedBy(context.Background(), incoming.ReceiverID, c.UserID) &&
@@ -659,6 +684,12 @@ func (c *WSClient) ReadPump() {
 			incoming.SenderDevice = c.Device
 			incoming.Timestamp = time.Now()
 
+			// A message goes to a person or to a group, never both or neither.
+			if (incoming.ReceiverID == "") == (incoming.GroupID == "") {
+				c.trySend(sendFailedFrame(incoming))
+				continue
+			}
+
 			// A blocked sender's direct message is dropped: not stored, not
 			// delivered, no push. They aren't told.
 			if incoming.GroupID == "" && blockedBy(context.Background(), incoming.ReceiverID, c.UserID) {
@@ -675,8 +706,9 @@ func (c *WSClient) ReadPump() {
 					c.trySend(refusal.frame)
 					continue
 				}
-				incoming.Copies = nil
 			}
+			// Each device is sent its own copy, never the list.
+			incoming.Copies = nil
 
 			// A disappearing message: the sender says how long it lives, and the
 			// server works out when, so everyone agrees on the time.
@@ -692,8 +724,9 @@ func (c *WSClient) ReadPump() {
 
 			// Only members post to a group, and in an admins-only group only
 			// admins do (members can still react and vote). Anything else is
-			// dropped, as for a blocked sender.
+			// refused.
 			if incoming.GroupID != "" && !mayPostToGroup(context.Background(), incoming) {
+				c.trySend(sendFailedFrame(incoming))
 				continue
 			}
 
@@ -704,25 +737,21 @@ func (c *WSClient) ReadPump() {
 				continue
 			}
 
-			go func(msg models.WSMessage, plan *copyPlan, senderDevice int) {
-				var err error
-				if plan != nil {
-					msg.Content = plan.Content
-					err = repository.StoreChatCopies(context.Background(), msg, senderDevice, plan.ContentDevice, plan.Others())
-				} else {
-					err = storeChat(context.Background(), msg, senderDevice)
-				}
-				if err != nil {
-					log.Printf("Async group/direct write failure: %v", err)
-				}
-			}(incoming, plan, c.Device)
+			// Saved before anyone is sent it, so nothing is delivered that isn't
+			// kept. Saving here also keeps one sender's messages in order.
+			if err := saveChat(context.Background(), incoming, plan, c.Device); err != nil {
+				log.Printf("Group/direct write failure: %v", err)
+				c.trySend(sendFailedFrame(incoming))
+				continue
+			}
 
 			// encode is the frame a recipient gets, for the content it is to read.
 			var quoted *models.QuotedMessage
 			if incoming.ReplyToMessageID != "" {
 				// An encrypted original can't be previewed: the server can't read
 				// it, and the app shows the quote from its own copy.
-				if q, err := msgRepo.GetMessagePreview(context.Background(), incoming.ReplyToMessageID); err == nil && !models.IsSenderKeyEnvelope(q.Content) {
+				q, err := msgRepo.GetQuote(context.Background(), incoming.ReplyToMessageID, c.UserID, incoming.ReceiverID, incoming.GroupID)
+				if err == nil && !models.IsSenderKeyEnvelope(q.Content) {
 					quoted = q
 				}
 			}

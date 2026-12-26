@@ -25,14 +25,14 @@ Every JSON response uses the same envelope. `data` is omitted on errors, and `er
 
 | Token | Lifetime | Notes |
 |---|---|---|
-| Access token | 15 minutes | HS256 JWT, `sub` = user ID, `sid` = the signed-in device. Send it as a Bearer token, or as `?token=` for the WebSocket |
-| Refresh token | 7 days | HS256 JWT. Its hash is stored server-side. Each refresh **rotates** it, so the old refresh token stops working. The device (`sid`) stays the same across refreshes |
+| Access token | 15 minutes | HS256 JWT, `sub` = user ID, `sid` = the signed-in device. No `typ` or `jti`. Send it as a Bearer token, or as `?token=` for the WebSocket |
+| Refresh token | 7 days | HS256 JWT with `typ` = `refresh`, accepted only by [refresh](#3-refresh). Its hash is stored server-side. Each refresh **rotates** it, so the old refresh token stops working. The device (`sid`) stays the same across refreshes |
 
-Each sign-in is one *session*, shown to the person as a signed-in device (see [Signed-in devices](#11-signed-in-devices)). Signing a session out deletes its refresh token, so it can't refresh, and its WebSocket is closed. Its current access token still works for HTTP requests until it expires (at most 15 minutes), but it can't open a new WebSocket.
+Each sign-in is one *session*, shown to the person as a signed-in device (see [Signed-in devices](#11-signed-in-devices)). Signing a session out deletes its refresh token, so it can't refresh, and its WebSocket is closed. Its current access token stops working at once: every authenticated request answers `401`.
 
 ### Common error: `401 Unauthorized`
 
-Every route behind the auth guard returns this when the access token is missing, expired or malformed. The sections below don't repeat it.
+Every route behind the auth guard returns this when the access token is missing, expired or malformed, or its session has been signed out or removed. The sections below don't repeat it.
 
 ```json
 {
@@ -436,6 +436,14 @@ Exchanges a refresh token for a new access/refresh pair. The submitted refresh t
 { "success": false, "error": "refresh token expired or revoked" }
 ```
 
+#### `500 Internal Server Error`
+
+The server couldn't check the token, which may still be good: try again, don't sign out.
+
+```json
+{ "success": false, "error": "Couldn't refresh the session. Try again." }
+```
+
 ### 4. OAuth Redirect
 
 Starts the OAuth sign-in flow. The app opens this URL in a browser.
@@ -468,10 +476,10 @@ The provider redirects here. Set it as the redirect URL in your Google / GitHub 
 #### Account resolution
 
 1. If a user is already linked to this provider account ID, sign them in.
-2. Otherwise, if a user exists with the same email, link the provider to that user.
+2. Otherwise the provider must give a **verified** email address, or the "Authentication Failed" page is shown. If a user exists with that email, link the provider to that user.
 3. Otherwise, create a new user, unless the server has `REGISTRATION=closed`, in which case the "Authentication Failed" page is shown. The username is `<alphanumeric email handle>.<4 digits>` and the display name comes from the provider. OAuth-only accounts have no usable password.
 
-GitHub sign-in requires a verified primary email on the GitHub account.
+For GitHub this is the account's primary email, and for Google `verified_email` must be true. An account that is already linked can sign in without one.
 
 #### `200 OK` (HTML)
 
@@ -515,12 +523,12 @@ An access token is not accepted as a challenge, and a challenge is not accepted 
 #### Turn it on (signed in)
 
 1. `POST /api/users/me/2fa/setup` returns `{ "secret": "<base32>", "otpauth_uri": "otpauth://totp/Elephant:<username>?secret=…" }`. Show the URI as a QR code (and the secret as text) for the authenticator app. It isn't on yet: a password is still enough to sign in. `400` for an account that has no password, `409` if it is already on. Asking again before confirming replaces the secret.
-2. `POST /api/users/me/2fa/enable` with `{ "code": "123456" }` confirms the app works, turns it on and returns `{ "recovery_codes": ["k3f9-p2mx", … 10 codes] }`. **This is the only time they are shown**; the server keeps hashes. `401` for a wrong code, `400` if setup wasn't started, `409` if it is on. Rate limited as above.
+2. `POST /api/users/me/2fa/enable` with `{ "code": "123456" }` confirms the app works, turns it on and returns `{ "recovery_codes": ["k3f9-p2mx", … 10 codes] }`. **This is the only time they are shown**; the server keeps hashes. `403` for a wrong code, `400` if setup wasn't started, `409` if it is on. Rate limited as above.
 
 #### Look and turn it off (signed in)
 
 - `GET /api/users/me/2fa` returns `{ "enabled": true, "recovery_codes_left": 10 }`.
-- `POST /api/users/me/2fa/disable` with `{ "password": "…", "code": "123456" }` turns it off, so someone holding an unlocked phone can't. The code can be a recovery code. `401` for a wrong password or code, `400` for either missing, `429` while locked.
+- `POST /api/users/me/2fa/disable` with `{ "password": "…", "code": "123456" }` turns it off, so someone holding an unlocked phone can't. The code can be a recovery code. `403` for a wrong password or code, `400` for either missing, `429` while locked.
 
 ---
 
@@ -667,7 +675,7 @@ The query is shorter than 2 characters.
 - **Authentication Required:** `YES`
 - **curl:** `curl -X DELETE "http://HOST:PORT/api/users/me" -H "Authorization: Bearer <access_token>"`
 
-Deletes the user. Their messages, group memberships, devices and prekeys, refresh tokens and safety-number verifications are removed by `ON DELETE CASCADE`, and any live WebSocket is closed. The access token stays valid until it expires but no longer refers to an account.
+Deletes the user. Their messages, group memberships, devices and prekeys, refresh tokens and safety-number verifications are removed by `ON DELETE CASCADE`, and any live WebSocket is closed. The access token stops working at once. A group left without an admin gets one, as when [leaving](#6-leave-group).
 
 #### `200 OK`
 
@@ -1469,14 +1477,14 @@ error: Unexpected server response: 401
 #### Connection behaviour
 
 - The server sends a WebSocket ping every 54 seconds. A connection that hasn't sent a pong (or any message) within 60 seconds is closed.
-- The maximum inbound frame size is **4096 bytes**, except `call_offer`, `call_answer`, `call_ice` and `call_update`, which may be up to **64 KB**. A larger frame closes the connection, and any other event over 4096 bytes is ignored.
+- The maximum inbound frame size is **4096 bytes**, except `call_offer`, `call_answer`, `call_ice` and `call_update`, which may be up to **64 KB**. A direct `chat` with `copies` may be up to 64 KB too. A frame over 64 KB closes the connection, and any other event over 4096 bytes is ignored.
 - Each user has one live connection. A new connection for the same user replaces the previous one in the hub.
 - Unknown `type` values (e.g. an application-level `ping`) and malformed JSON are ignored.
 - The server never echoes a sent event back to the sender.
 
 ### Direct vs. group targeting
 
-Every event targets **either** a user (`receiver_id`) **or** a group (`group_id`), never both. For group events, the server fans the event out to every member of the group except the sender.
+Every event targets **either** a user (`receiver_id`) **or** a group (`group_id`), never both. A `chat` with both or neither is refused with `send_failed`, and `typing` and `read_receipt` for a group are passed on only from its members. For group events, the server fans the event out to every member of the group except the sender.
 
 Direct `chat`, `typing` and `read_receipt` events, and `message_edited`, from someone the receiver has [blocked](#7-block-a-user) are dropped silently. Group events are not affected.
 
@@ -1494,7 +1502,7 @@ With `GROUP_E2EE_REQUIRED=true` the server refuses a group `chat` frame whose `c
 }
 ```
 
-In an admins-only group a member's frame is still dropped unless it is a valid plaintext action, or it is a `silent` frame with a type-`4` envelope: the server can't read an encrypted action, so apps drop a non-admin's silent frame that isn't a valid action.
+In an admins-only group a member's frame is still refused unless it is a valid plaintext action, or it is a `silent` frame with a type-`4` envelope: the server can't read an encrypted action, so apps drop a non-admin's silent frame that isn't a valid action.
 
 ### Message content format (E2EE)
 
@@ -1529,7 +1537,7 @@ A mention of a group member is written in the message text as `@[Name](user-id)`
 
 #### 1. Send Chat Message
 
-Persists the message and delivers it live to online recipients. Offline recipients pick it up through the history endpoints.
+Persists the message, then delivers it live to online recipients. A message that can't be saved is not delivered. Offline recipients pick it up through the history endpoints.
 
 ```json
 {
@@ -1542,10 +1550,10 @@ Persists the message and delivers it live to online recipients. Offline recipien
 ```
 
 - `message_id` is optional. If you send a client-generated UUID, the server uses it as the stored message ID, which lets offline-queued sends stay idempotent with the local DB. If you omit it, the server generates one.
-- `reply_to_message_id` is optional.
+- `reply_to_message_id` is optional. It must be a message of the same conversation, or it is not kept and nothing is quoted.
 - `expires_in` is optional: seconds until the message [disappears](#disappearing-messages).
 - `silent` is optional (default `false`). Set it for a message that only carries an [action](#structured-messages) such as a reaction. The server stores it and relays it (with `silent: true`), but it is not the chat's last message in [`/api/messages/conversations`](#3-conversations), doesn't count as unread, and sends no [push ping](#the-ping). It still appears in history. The flag is the only thing the server learns about an action: not what it is. The REST [`POST /api/messages`](#1-send-message) doesn't accept it.
-- For a group, send `group_id` instead of `receiver_id`. The sender must be a member, or the message is dropped without a reply. If the group is [admins-only](#7-update-group-details), only an admin's message is accepted, apart from actions (a reaction, a vote or a pin), which members can still send. The server checks that an action really is one: its text must end with the hidden action line, with a `kind` of `reaction`, `vote` or `pin`.
+- For a group, send `group_id` instead of `receiver_id`. The sender must be a member, or the message is refused with [`send_failed`](#when-a-message-is-not-accepted). If the group is [admins-only](#7-update-group-details), only an admin's message is accepted, apart from actions (a reaction, a vote or a pin), which members can still send. The server checks that an action really is one: its text must end with the hidden action line, with a `kind` of `reaction`, `vote` or `pin`.
 
 **Several devices: send a copy for each.** When the receiver, or you, have more than one [device](#14-devices-on-your-account), a direct message is sent with `copies` instead of `content`: one ciphertext for **each of the receiver's devices** and for **each of your own other devices** (not the one sending). Fetch the bundles with [`GET /api/e2ee/bundles/{userId}`](#fetch-the-bundles-of-all-devices) to encrypt them. `message_id` is required.
 
@@ -1582,6 +1590,22 @@ Persists the message and delivers it live to online recipients. Offline recipien
 ```
 
 `devices` lists the device numbers each account has now (yours includes the device that sent). Other error codes for a direct message: `update_required` (the receiver or you have several devices and the frame had no `copies`) and `send_failed` (a malformed list, a receiver with no keys, or a server problem; send again or give up). All carry the `message_id`.
+
+#### When a message is not accepted
+
+A `chat` that isn't stored or delivered for another reason (it couldn't be saved, its IDs are invalid, its `message_id` belongs to another message, or the group refuses it) gets:
+
+```json
+{
+  "type": "error",
+  "error_code": "send_failed",
+  "error": "That message couldn't be sent",
+  "message_id": "<message_id>",
+  "group_id": "<group_id>"
+}
+```
+
+A direct message has `receiver_id` instead of `group_id`. A message dropped because the receiver blocked you gets no reply.
 
 #### 2. Read Receipt
 
@@ -1654,7 +1678,7 @@ For an account with several devices, `content` is the copy for **this** device, 
 
 #### 2. Incoming Chat Message (reply)
 
-When `reply_to_message_id` resolves to a stored message, the event includes a preview of the quoted message. In this form, both `receiver_id` and `group_id` are always present, and the unused one is an empty string.
+When `reply_to_message_id` resolves to a stored message of the same conversation, the event includes a preview of the quoted message. In this form, both `receiver_id` and `group_id` are always present, and the unused one is an empty string.
 
 ```json
 {
@@ -1800,7 +1824,7 @@ Sent to the live members of a group when an admin changes its name, description 
 }
 ```
 
-It is also sent when **who is in the group** changes: someone is added, removed, leaves, joins by an invite link or has a join request approved. Then it carries `"members_changed": true`, and apps load the member list and rotate or share their group keys ([`docs/GROUP_E2EE.md`](GROUP_E2EE.md)). A request that is only made (not yet approved) is sent without the flag.
+It is also sent when **who is in the group** changes: someone is added, removed, leaves, joins by an invite link or has a join request approved. Then it carries `"members_changed": true`, and apps load the member list and rotate or share their group keys ([`docs/GROUP_E2EE.md`](GROUP_E2EE.md)). Someone who was removed or left gets it too. A request that is only made (not yet approved) is sent without the flag.
 
 ```json
 {
@@ -1956,7 +1980,7 @@ Server to client:
 | `group_call_joined` | `call_id`, `sender_id` | Someone joined. |
 | `group_call_left` | `call_id`, `sender_id` | Someone left, or didn't reconnect within 30 seconds of dropping. |
 | `group_call_signal` | `call_id`, `sender_id`, `content` | An encrypted setup message from `sender_id`. |
-| `group_call_ended` | `call_id`, `group_id` | The call is over. Sent to everyone in the group, so a ring stops. |
+| `group_call_ended` | `call_id`, `group_id` | The call is over. Sent to everyone in the group, so a ring stops. Also sent to someone who leaves or is removed from the group, whose part in the call ends; the others get `group_call_left`. |
 | `group_call_hangup` | `call_id`, `reason` | A start or join was refused: `unavailable` (no such call, not a member, someone in it has blocked you or you them, or a bad ID), `busy` (you are in another call, or the group already has one) or `full` (it has 4 people). |
 
 - A group has one call at a time, and a person is in one call at a time: a group call makes you busy for one-to-one calls and the other way round.
@@ -2042,7 +2066,9 @@ If the receiver has [blocked](#7-block-a-user) the sender, the message is droppe
 }
 ```
 
-`reply_to_message_id` is optional.
+`reply_to_message_id` is optional; a message from another conversation is not kept. The body may be at most 64 KB.
+
+`400 Bad Request` for a bad ID, empty content, writing to yourself or a body that is too large; `404 Not Found` for a receiver that doesn't exist.
 
 #### `201 Created`
 
@@ -2203,7 +2229,7 @@ Replaces the content of a message you sent. Edits are only allowed within **15 m
 
 #### `400 Bad Request`
 
-`"Message ID required"`, `"Invalid json payload structure"` or `"Content cannot be empty"`.
+`"Invalid message ID"`, `"Invalid json payload structure"` (also for a body over 64 KB) or `"Content cannot be empty"`.
 
 #### `403 Forbidden`
 
@@ -2375,7 +2401,7 @@ Admin-only routes additionally return `403` for non-admins:
 }
 ```
 
-The group creator becomes its `admin`, and added users join as `member`.
+The group creator becomes its `admin`, and added users join as `member`. A group always keeps an admin: when the last one leaves, is removed or deletes their account, the longest standing member becomes one. `created_by` is empty once the creator's account is deleted.
 
 ### 1. Create Group
 
@@ -2391,6 +2417,8 @@ The group creator becomes its `admin`, and added users join as `member`.
   "name": "<group_name>"
 }
 ```
+
+The name is trimmed and has 1 to 100 characters, or the answer is `400 Bad Request` (`"A group name has 1 to 100 characters"`).
 
 #### `201 Created`
 
@@ -2589,7 +2617,7 @@ Changes a group's name, description, and whether only admins may send messages. 
 
 - `name`: 1 to 100 characters.
 - `description`: up to 500 characters; an empty string clears it.
-- `admins_only`: when `true`, only admins may send messages. Members can still react and vote. The server drops a member's message and anyone's message from outside the group, without telling the sender; apps hide the message box instead.
+- `admins_only`: when `true`, only admins may send messages. Members can still react and vote. The server refuses a member's message and anyone's message from outside the group with `send_failed`; apps hide the message box instead.
 
 #### `200 OK`
 
@@ -2835,11 +2863,11 @@ If the identity key differs from the one previously stored for this device, ever
 }
 ```
 
-`device_id` is the id of **the device making the request**, and defaults to it: `main` for the first device and `d<number>` (`d2`, `d3`, ...) for the others, whose numbers the server hands out when a device is approved (see [`docs/MULTI_DEVICE.md`](MULTI_DEVICE.md)). A session can only upload keys for its own device: any other `device_id` is `403 Forbidden` (`"This device can only change its own keys"`), so a device can't overwrite another's keys or create one. A token from before sessions is the first device. `identity_key`, `signed_prekey` and `signature` are required. `features` is what this device supports; it **replaces** the device's list, so leaving it out records that the device supports nothing. Only `group_e2ee` is known; other values are dropped.
+`device_id` is the id of **the device making the request**, and defaults to it: `main` for the first device and `d<number>` (`d2`, `d3`, ...) for the others, whose numbers the server hands out when a device is approved (see [`docs/MULTI_DEVICE.md`](MULTI_DEVICE.md)). A session can only upload keys for its own device: any other `device_id` is `403 Forbidden` (`"This device can only change its own keys"`), so a device can't overwrite another's keys or create one. A token from before sessions is the first device. `identity_key`, `signed_prekey` and `signature` are required. `features` is what this device supports; it **replaces** the device's list, so leaving it out records that the device supports nothing. Only `group_e2ee` is known; other values are dropped. The body may be at most 1 MB (`400 Bad Request`).
 
 #### Set what a device supports
 
-`PUT /api/e2ee/features` with `{ "device_id": "main", "features": ["group_e2ee"] }` records what a device supports without uploading keys. The app sends it on every start, so a device that updated counts from then on. It replies `200` with the features kept (unknown and repeated ones are dropped), or `404` if the device hasn't uploaded its keys yet. The same rule applies to `device_id` here: it defaults to the device making the request, and any other is `403`.
+`PUT /api/e2ee/features` with `{ "device_id": "main", "features": ["group_e2ee"] }` records what a device supports without uploading keys. The Elephant app doesn't call it: it sends `features` with [`POST /api/e2ee/keys`](#1-upload-prekey-bundle) on every start, so a device that updated counts from then on. It replies `200` with the features kept (unknown and repeated ones are dropped), or `404` if the device hasn't uploaded its keys yet. The same rule applies to `device_id` here: it defaults to the device making the request, and any other is `403`.
 
 #### `200 OK`
 
@@ -3001,6 +3029,10 @@ Deletes the identity keys and one-time prekeys of **the device that is asking**,
 }
 ```
 
-#### `401 Unauthorized`
+#### `403 Forbidden`
 
-`"password required for re-authentication"`, `"invalid password re-authentication attempt"` or `"user account context not found"`.
+`"password required for re-authentication"` or `"invalid password re-authentication attempt"`.
+
+#### `429 Too Many Requests`
+
+Each client address may make a burst of 10 attempts, then one every 5 seconds.

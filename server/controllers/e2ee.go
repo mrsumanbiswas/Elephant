@@ -2,6 +2,8 @@ package controllers
 
 import (
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 
 	"github.com/commandlinecoding/elephant/server/middlewares"
@@ -10,6 +12,10 @@ import (
 	"github.com/commandlinecoding/elephant/server/services"
 	"github.com/go-chi/chi/v5"
 )
+
+// maxKeysBody is the most a key upload may be. A one-time prekey takes about
+// 70 bytes, and a phone holds a few hundred at most.
+const maxKeysBody = 1 << 20
 
 // ownDeviceID returns the id of the device making the request, which is the
 // only device a session may upload keys for or set features on. An empty id
@@ -38,7 +44,7 @@ func HandleUploadE2EEKeys(w http.ResponseWriter, r *http.Request) {
 	uid, _ := r.Context().Value(middlewares.UserIDKey).(string)
 
 	var req models.UploadKeysReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxKeysBody)).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: "Malformatted JSON configuration payload structure"})
 		return
@@ -176,8 +182,14 @@ func HandleResetKeys(w http.ResponseWriter, r *http.Request) {
 		if respondIfBusy(w, err) {
 			return
 		}
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: err.Error()})
+		// 403, not 401: the app takes a 401 to mean its token ran out, and would
+		// refresh and send the password again.
+		if errors.Is(err, services.ErrWrongPassword) {
+			writeJSON(w, http.StatusForbidden, models.JSONResponse{Success: false, Error: err.Error()})
+			return
+		}
+		log.Printf("e2ee: couldn't reset keys: %v", err)
+		writeJSON(w, http.StatusInternalServerError, models.JSONResponse{Success: false, Error: "Couldn't reset your keys"})
 		return
 	}
 
@@ -190,8 +202,8 @@ func HandleResetKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleSetDeviceFeatures handles PUT /api/e2ee/features: a device says what
-// it supports (such as "group_e2ee"), without uploading keys. The app does
-// this on every start, so a device that updated is counted from then on.
+// it supports (such as "group_e2ee"), without uploading keys. The app sends
+// that with its key upload instead, on every start.
 func HandleSetDeviceFeatures(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	uid, _ := r.Context().Value(middlewares.UserIDKey).(string)

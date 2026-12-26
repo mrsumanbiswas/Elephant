@@ -168,7 +168,7 @@ func TestAReplyToADeletedMessageQuotesNothing(t *testing.T) {
 	if reply.QuotedMessage.Content != "" {
 		t.Errorf("the quote still has the deleted text: %q", reply.QuotedMessage.Content)
 	}
-	if _, err := NewMessageRepository().GetMessagePreview(ctx, original); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := NewMessageRepository().GetQuote(ctx, original, bob, alice, ""); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("a deleted message has no preview, got %v", err)
 	}
 }
