@@ -137,8 +137,8 @@ func (r *RefreshTokenRepository) SessionActive(ctx context.Context, userID, sess
 }
 
 // ActiveSession is SessionActive that also says which of the account's devices
-// (user_devices.device_number) the session belongs to. A session that isn't
-// active, or an empty ID (a token from before sessions), is device 1.
+// (user_devices.device_number) the session belongs to. An empty ID (a token
+// from before sessions) is not active and is device 1.
 func (r *RefreshTokenRepository) ActiveSession(ctx context.Context, userID, sessionID string) (active bool, device int, err error) {
 	if sessionID == "" {
 		return false, 1, nil
@@ -153,10 +153,16 @@ func (r *RefreshTokenRepository) ActiveSession(ctx context.Context, userID, sess
 	return err == nil, device, err
 }
 
+// ErrSessionEnded means the session was signed out or ran out.
+var ErrSessionEnded = errors.New("the session has ended")
+
 // SessionDevice is the device a session belongs to: device 1 for a token from
-// before sessions or one that no longer exists.
+// before sessions. A session that has ended belongs to no device.
 func (r *RefreshTokenRepository) SessionDevice(ctx context.Context, userID, sessionID string) (int, error) {
-	_, device, err := r.ActiveSession(ctx, userID, sessionID)
+	active, device, err := r.ActiveSession(ctx, userID, sessionID)
+	if err == nil && !active && sessionID != "" {
+		return 0, ErrSessionEnded
+	}
 	return device, err
 }
 

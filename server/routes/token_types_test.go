@@ -49,3 +49,22 @@ func TestRefreshAndAccessTokensAreNotInterchangeable(t *testing.T) {
 		t.Errorf("an old refresh token: %d, want 200", code)
 	}
 }
+
+// A signed-out device is refused at once on ordinary routes.
+func TestSignedOutDeviceIsRefused(t *testing.T) {
+	uid := sessionUser(t)
+	phone := startSession(t, uid, "Pixel 8")
+	tablet := startSession(t, uid, "Galaxy Tab S9")
+
+	if code, _ := callSessions(t, "DELETE", "/api/users/me/sessions/"+tablet.SessionID, phone.AccessToken); code != http.StatusOK {
+		t.Fatalf("sign out: %d", code)
+	}
+	for _, path := range []string{"/api/users/me", "/api/messages/conversations"} {
+		if code, _ := callJSON(t, "GET", path, tablet.AccessToken, nil); code != http.StatusUnauthorized {
+			t.Errorf("%s from a signed-out device: %d, want 401", path, code)
+		}
+		if code, _ := callJSON(t, "GET", path, phone.AccessToken, nil); code != http.StatusOK {
+			t.Errorf("%s from the other device: %d, want 200", path, code)
+		}
+	}
+}

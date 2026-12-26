@@ -2,12 +2,14 @@ package middlewares
 
 import (
 	"context"
+	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 
 	"github.com/commandlinecoding/elephant/server/models"
+	"github.com/commandlinecoding/elephant/server/repository"
 	"github.com/commandlinecoding/elephant/server/services"
-	"encoding/json"
 )
 
 type contextKey string
@@ -35,6 +37,24 @@ func AuthGuard(next http.Handler) http.Handler {
 		if err != nil {
 			respondUnauthorized(w)
 			return
+		}
+
+		// A device that was signed out or removed is refused at once, though
+		// its access token hasn't run out. (A token from before sessions has
+		// no session to check.)
+		if sid != "" {
+			active, err := repository.NewRefreshTokenRepository().SessionActive(r.Context(), uid, sid)
+			if err != nil {
+				log.Printf("auth: couldn't check the session: %v", err)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(models.JSONResponse{Success: false, Error: "Couldn't check your sign-in. Try again."})
+				return
+			}
+			if !active {
+				respondUnauthorized(w)
+				return
+			}
 		}
 
 		ctx := context.WithValue(r.Context(), UserIDKey, uid)
