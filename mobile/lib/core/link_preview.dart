@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/proxy_settings.dart';
 import 'links.dart';
 import 'message_payload.dart';
 
@@ -289,7 +290,10 @@ class LinkPreviewFetcher {
     var uri = Uri.tryParse(url);
     for (var hop = 0; hop <= maxRedirects; hop++) {
       if (uri == null || !isFetchableUri(uri)) return null;
-      if (InternetAddress.tryParse(uri.host) == null) {
+      // With the proxy on, the name is left for the proxy to look up: asking
+      // here would tell the phone's network which site is being previewed.
+      if (!ProxySettings.instance.enabled &&
+          InternetAddress.tryParse(uri.host) == null) {
         final addresses = await _resolve(uri.host);
         if (addresses.isEmpty || !addresses.every(isPublicAddress)) {
           return null;
@@ -331,7 +335,7 @@ class LinkPreviewFetcher {
   }
 
   static Future<PageResponse> _httpGet(Uri uri) async {
-    final client = HttpClient()
+    final client = (ProxySettings.instance.httpClient() ?? HttpClient())
       ..connectionTimeout = const Duration(seconds: 6)
       ..userAgent = 'Mozilla/5.0 (compatible; Elephant link preview)';
     try {

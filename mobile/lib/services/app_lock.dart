@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -68,8 +68,9 @@ class AppLock extends ChangeNotifier {
   DateTime? _leftAt;
   bool _asking = false;
 
-  /// Whether the call screen is showing. It stays usable while the app is
-  /// locked, so a call can be answered; leaving it shows the lock.
+  /// Whether the call screen is the page on top. It stays usable while the app
+  /// is locked, so a call can be answered; leaving it, or opening anything over
+  /// it, shows the lock. Kept by [CallRouteObserver].
   final callScreenOpen = ValueNotifier<bool>(false);
 
   bool get enabled => _enabled;
@@ -166,5 +167,104 @@ class AppLock extends ChangeNotifier {
       // Coming back from the prompt isn't coming back to the app.
       _leftAt = null;
     }
+  }
+}
+
+/// Keeps [AppLock.callScreenOpen] true only while a call screen is the top page
+/// of the navigator it watches. Dialogs and sheets over the call screen are
+/// part of it; any other page over it is not.
+class CallRouteObserver extends NavigatorObserver {
+  /// The names of the call screens' routes.
+  static const callRoutes = {'/call', '/group-call'};
+
+  final _routes = <Route<dynamic>>[];
+  bool _swiping = false;
+
+  Route<dynamic>? get _top =>
+      _routes.reversed.where((r) => r is! PopupRoute).firstOrNull;
+
+  /// A back swipe shows the page underneath before anything is popped.
+  bool get _onCall => !_swiping && callRoutes.contains(_top?.settings.name);
+
+  /// Covers at once, but lifts only when the call screen has arrived.
+  void _update() {
+    if (!_onCall) {
+      AppLock.instance.callScreenOpen.value = false;
+    } else {
+      _liftAfterFrame();
+    }
+  }
+
+  void _liftAfterFrame() {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _lift())
+      ..ensureVisualUpdate();
+  }
+
+  void _lift() {
+    if (!_onCall) return;
+    final top = _top;
+    // A route being pushed is first laid out offstage, and reports that its
+    // transition is over while it is.
+    if (top is ModalRoute && top.offstage) {
+      _liftAfterFrame();
+      return;
+    }
+    final animation = top is TransitionRoute ? top.animation : null;
+    if (animation != null && !animation.isCompleted) {
+      // The page underneath is still in view while the call screen slides in.
+      void arrived(AnimationStatus status) {
+        if (status != AnimationStatus.completed) return;
+        animation.removeStatusListener(arrived);
+        _lift();
+      }
+
+      animation.addStatusListener(arrived);
+      return;
+    }
+    AppLock.instance.callScreenOpen.value = true;
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.add(route);
+    _update();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.remove(route);
+    _update();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.remove(route);
+    _update();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    final at = oldRoute == null ? -1 : _routes.indexOf(oldRoute);
+    if (at >= 0) _routes.removeAt(at);
+    if (newRoute != null) {
+      _routes.insert(at >= 0 ? at : _routes.length, newRoute);
+    }
+    _update();
+  }
+
+  @override
+  void didStartUserGesture(
+    Route<dynamic> route,
+    Route<dynamic>? previousRoute,
+  ) {
+    _swiping = true;
+    _update();
+  }
+
+  @override
+  void didStopUserGesture() {
+    _swiping = false;
+    _update();
   }
 }

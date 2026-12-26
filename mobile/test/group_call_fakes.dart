@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -23,7 +24,11 @@ class GroupHarness {
   late final GroupCallController call;
   FakeMedia? nextMedia;
 
+  /// Holds back the call servers until completed.
+  Completer<void>? serversGate;
+
   GroupHarness({
+    Duration ringTimeout = const Duration(seconds: 60),
     Duration connectTimeout = const Duration(seconds: 30),
     Duration levelEvery = const Duration(seconds: 30),
   }) {
@@ -47,7 +52,11 @@ class GroupHarness {
             ? content.substring(prefix.length)
             : null;
       },
-      iceServers: () async => servers,
+      iceServers: () async {
+        await serversGate?.future;
+        return servers;
+      },
+      ringTimeout: ringTimeout,
       nameOf: (id) async => 'Name of $id',
       myId: () => 'me',
       inOtherCall: () => inOtherCall,

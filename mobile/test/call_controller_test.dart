@@ -416,4 +416,115 @@ void main() {
     log.add(entry(CallOutcome.missed)).ignore();
     expect(log.entriesFor('bob'), hasLength(1));
   });
+
+  group('ringing for too long', () {
+    const short = Duration(milliseconds: 30);
+    const longer = Duration(milliseconds: 45);
+
+    test('a call nobody answers is given up', () async {
+      final h = Harness(ringTimeout: short);
+      await h.call.call('bob', 'Bob');
+      await Future<void>.delayed(longer);
+      expect(h.call.endedText, 'No answer');
+      expect(h.lastOf('call_hangup')['reason'], 'ended');
+      expect(h.log.entries.single.outcome, CallOutcome.noAnswer);
+    });
+
+    test('an incoming call stops ringing and counts as missed', () async {
+      final h = Harness(ringTimeout: short);
+      await h.incoming();
+      await Future<void>.delayed(longer);
+      expect(h.call.endedText, 'Missed call');
+      expect(h.log.entries.single.outcome, CallOutcome.missed);
+    });
+
+    test('an answered call is left alone', () async {
+      final h = Harness(ringTimeout: short);
+      await h.incoming();
+      await h.call.accept();
+      await Future<void>.delayed(longer);
+      expect(h.call.phase, CallPhase.connecting);
+    });
+  });
+
+  group('calling each other at once', () {
+    Future<void> theirs(Harness h, {String offer = 'OFFER-FROM-BOB'}) =>
+        h.receive({
+          'type': 'call_offer',
+          'call_id': 'theirs',
+          'sender_id': 'bob',
+          'content': 'enc(me):$offer',
+        });
+
+    test('our call gives way to theirs, which is answered', () async {
+      final h = Harness();
+      await h.call.call('bob', 'Bob');
+      final ours = h.call.callId!;
+      await theirs(h);
+      await settle();
+
+      expect(h.call.callId, 'theirs');
+      expect(h.call.phase, CallPhase.connecting);
+      expect(h.lastOf('call_hangup')['call_id'], ours);
+      expect(h.lastOf('call_answer')['call_id'], 'theirs');
+      expect(h.medias.first.closed, isTrue);
+      expect(h.log.entries, isEmpty);
+      expect(h.incomingShown, 0, reason: 'the call screen is already up');
+
+      // The server's refusal of our own offer changes nothing now.
+      await h.receive({
+        'type': 'call_hangup',
+        'call_id': ours,
+        'reason': 'unavailable',
+      });
+      expect(h.call.phase, CallPhase.connecting);
+    });
+
+    test('also when the refusal of ours arrives first', () async {
+      final h = Harness();
+      await h.call.call('bob', 'Bob');
+      await h.receive({
+        'type': 'call_hangup',
+        'call_id': h.call.callId,
+        'reason': 'unavailable',
+      });
+      await theirs(h);
+      await settle();
+      expect(h.call.phase, CallPhase.connecting);
+      expect(h.lastOf('call_answer')['call_id'], 'theirs');
+    });
+
+    test('their video call does not turn our camera on unasked', () async {
+      final h = Harness();
+      await h.call.call('bob', 'Bob');
+      await theirs(h, offer: 'm=video 9 UDP');
+      await settle();
+      expect(h.call.callId, 'theirs');
+      expect(h.call.phase, CallPhase.incoming);
+    });
+
+    test('an offer from someone else is still ignored', () async {
+      final h = Harness();
+      await h.call.call('carol', 'Carol');
+      final ours = h.call.callId;
+      await theirs(h);
+      expect(h.call.callId, ours);
+    });
+  });
+
+  test('keeps candidates that arrive while the offer is decrypted', () async {
+    final h = Harness()..offerGate = Completer<void>();
+    final offered = h.incoming();
+    await h.receive({
+      'type': 'call_ice',
+      'call_id': 'c1',
+      'sender_id': 'BOB',
+      'content': 'enc(me):cand-1',
+    });
+    h.offerGate!.complete();
+    await offered;
+    await h.call.accept();
+    await settle();
+    expect(h.media.added, ['cand-1']);
+  });
 }

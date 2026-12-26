@@ -1351,10 +1351,10 @@ class _ChatPageState extends State<ChatPage> {
     // A second tap while the call screen opens mustn't open another.
     if (calls == null || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
     if (calls.isActive) {
-      Navigator.of(context).push(CallPage.route(calls));
+      Navigator.of(context, rootNavigator: true).push(CallPage.route(calls));
       return;
     }
-    Navigator.of(context).push(CallPage.route(calls));
+    Navigator.of(context, rootNavigator: true).push(CallPage.route(calls));
     final error = await calls.call(
       widget.chatUserId,
       widget.displayName,

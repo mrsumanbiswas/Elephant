@@ -86,6 +86,8 @@ class FakeMedia implements CallMedia {
       video ? 'open video ${iceServers.length}' : 'open ${iceServers.length}',
     );
     openedWithVideo = video;
+    // As WebRTC does on opening: the sound is back on the earpiece.
+    speaker = false;
     if (openGate != null) await openGate!.future;
     if (openError != null) throw openError!;
     this.onCandidate = onCandidate;
@@ -182,6 +184,9 @@ class Harness {
   bool online = true;
   int incomingShown = 0;
 
+  /// Holds back the decryption of an offer until completed.
+  Completer<void>? offerGate;
+
   /// The device each text was encrypted for (null: not named), and the device
   /// each content was decrypted as coming from.
   final encryptedFor = <int?>[];
@@ -192,8 +197,9 @@ class Harness {
   late final CallController call;
   FakeMedia? nextMedia;
 
-  Harness() {
+  Harness({Duration ringTimeout = const Duration(seconds: 70)}) {
     call = CallController(
+      ringTimeout: ringTimeout,
       createMedia: () {
         final m = nextMedia ?? FakeMedia();
         nextMedia = null;
@@ -220,6 +226,9 @@ class Harness {
       },
       decrypt: (peer, content, {device = 1}) async {
         decryptedFrom.add(device);
+        if (content.contains('OFFER') && offerGate != null) {
+          await offerGate!.future;
+        }
         final prefix = 'enc(me):';
         return content.startsWith(prefix)
             ? content.substring(prefix.length)

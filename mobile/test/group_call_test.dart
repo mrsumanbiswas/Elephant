@@ -1,6 +1,8 @@
+import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/controllers/call/group_call_controller.dart';
+import 'package:mobile/services/calls/call_log.dart';
 import 'package:mobile/services/calls/call_media.dart';
 
 import 'call_fakes.dart';
@@ -657,5 +659,78 @@ void main() {
       expect(h.call.isFull, isTrue);
       expect(GroupCallController.maxParticipants, 4);
     });
+  });
+
+  group('leaving while connecting', () {
+    test('a call left before the servers arrive is not started', () async {
+      final h = GroupHarness()..serversGate = Completer<void>();
+      final starting = h.call.start('g1', 'Trek');
+      await h.call.leave();
+      h.serversGate!.complete();
+      expect(await starting, isNull);
+      expect(h.sentOf('group_call_start'), isEmpty);
+      expect(h.sounds.calls, isNot(contains('inCall true')));
+    });
+
+    test('a ring left before the servers arrive is not joined', () async {
+      final h = GroupHarness()..serversGate = Completer<void>();
+      await h.ring('c1');
+      final joining = h.call.join();
+      await h.call.leave();
+      h.serversGate!.complete();
+      expect(await joining, isNull);
+      expect(h.sentOf('group_call_join'), isEmpty);
+    });
+
+    test('a connection still opening when we leave is closed', () async {
+      final h = GroupHarness();
+      await h.ring('c1');
+      await h.call.join();
+      final media = FakeMedia()..openGate = Completer<void>();
+      h.nextMedia = media;
+      await h.state('c1', ['bob', 'me']);
+      await h.call.leave();
+      media.closed = false;
+      media.openGate!.complete();
+      await settle();
+      expect(media.closed, isTrue);
+      expect(h.signalsTo('bob'), isEmpty);
+    });
+  });
+
+  group('ringing', () {
+    test('stops after a while, and the call can still be joined', () async {
+      final h = GroupHarness(ringTimeout: const Duration(milliseconds: 30));
+      await h.ring('c1');
+      expect(h.call.needsConnection, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(h.call.phase, GroupCallPhase.idle);
+      expect(h.call.needsConnection, isFalse);
+      expect(h.log.entries.single.outcome, CallOutcome.missed);
+      expect(h.call.activeCallIn('g1'), 'c1');
+    });
+
+    test('does not time out a call that was joined', () async {
+      final h = GroupHarness(ringTimeout: const Duration(milliseconds: 30));
+      await h.ring('c1');
+      await h.call.join();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(h.call.phase, GroupCallPhase.joining);
+    });
+  });
+
+  test('the speaker stays on as more people are connected', () async {
+    final h = GroupHarness();
+    await h.ring('c1');
+    await h.call.join();
+    await h.state('c1', ['bob', 'carol', 'me']);
+    await settle();
+    expect(h.call.speaker, isTrue);
+    expect(h.medias.map((m) => m.speaker), [true, true]);
+
+    // Someone who comes later doesn't move it back to the earpiece either.
+    await h.signal('c1', 'dave', {'k': 'offer', 'sdp': 'OFFER'});
+    await settle();
+    expect(h.medias.last.speaker, isTrue);
   });
 }

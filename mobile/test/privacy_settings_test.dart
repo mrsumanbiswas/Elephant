@@ -148,25 +148,17 @@ void main() {
   });
 
   group('read receipts on the wire', () {
-    test('are sent while the switch is on', () {
+    test('are always sent, so the server marks the chat read', () async {
+      // With receipts off the server keeps them from the sender itself, and a
+      // person can have them on for one chat only.
+      expect(WebSocketService.readReceiptFrame(receiverId: 'u2'), {
+        'type': 'read_receipt',
+        'receiver_id': 'u2',
+        'group_id': null,
+      });
       expect(
-        WebSocketService.readReceiptFrame(receiverId: 'u2', enabled: true),
-        {'type': 'read_receipt', 'receiver_id': 'u2', 'group_id': null},
-      );
-      expect(
-        WebSocketService.readReceiptFrame(groupId: 'g1', enabled: true),
+        WebSocketService.readReceiptFrame(groupId: 'g1'),
         containsPair('group_id', 'g1'),
-      );
-    });
-
-    test('are not sent at all while it is off', () {
-      expect(
-        WebSocketService.readReceiptFrame(receiverId: 'u2', enabled: false),
-        isNull,
-      );
-      expect(
-        WebSocketService.readReceiptFrame(groupId: 'g1', enabled: false),
-        isNull,
       );
     });
   });

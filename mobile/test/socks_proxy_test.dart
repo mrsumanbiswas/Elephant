@@ -2,8 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/core/constants.dart';
+import 'package:mobile/core/link_preview.dart';
 import 'package:mobile/core/socks_proxy.dart';
+import 'package:mobile/services/calls/call_media.dart';
 import 'package:mobile/services/proxy_settings.dart';
+import 'package:mobile/services/ws_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// A tiny SOCKS5 server on loopback. It records what the client sent, and
@@ -206,6 +210,82 @@ void main() {
       await s.set(enabled: false);
       s.report(null);
       expect(s.status, ProxyStatus.off);
+    });
+  });
+
+  test('changing the proxy closes the live connection', () async {
+    SharedPreferences.setMockInitialValues({});
+    final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    http.listen(
+      (r) async => (await WebSocketTransformer.upgrade(r)).listen((_) {}),
+    );
+    final (host, port, tls) = (Env.host, Env.port, Env.useTls);
+    Env.host = '127.0.0.1';
+    Env.port = '${http.port}';
+    Env.useTls = false;
+    ProxySettings.instance = ProxySettings();
+    final ws = WebSocketService();
+    addTearDown(() async {
+      ws.disconnect();
+      Env.host = host;
+      Env.port = port;
+      Env.useTls = tls;
+      ProxySettings.instance = ProxySettings();
+      await http.close(force: true);
+    });
+
+    expect(await ws.connect('token'), isTrue);
+    final closed = ws.stream!.drain<void>();
+    await ProxySettings.instance.set(enabled: true);
+    expect(ws.isConnected, isFalse);
+    // The end of the stream is what makes the app connect again.
+    await closed.timeout(const Duration(seconds: 5));
+  });
+
+  test('a link preview leaves the name for the proxy to look up', () async {
+    SharedPreferences.setMockInitialValues({});
+    ProxySettings.instance = ProxySettings();
+    addTearDown(() => ProxySettings.instance = ProxySettings());
+    var lookups = 0;
+    final fetcher = LinkPreviewFetcher(
+      resolve: (_) async {
+        lookups++;
+        return [InternetAddress('93.184.216.34')];
+      },
+      get: (_) async => PageResponse(
+        status: 200,
+        contentType: 'text/html',
+        body: Stream.value(utf8.encode('<title>Page</title>')),
+      ),
+    );
+
+    await fetcher.fetch('https://example.org/');
+    expect(lookups, 1);
+    await ProxySettings.instance.set(enabled: true);
+    expect((await fetcher.fetch('https://example.org/'))?.title, 'Page');
+    expect(lookups, 1);
+  });
+
+  group('calls with the proxy on', () {
+    const stun = {
+      'urls': ['stun:stun.example.org'],
+    };
+    const turn = {
+      'urls': ['turns:turn.example.org:5349'],
+      'username': 'u',
+      'credential': 'c',
+    };
+    String? policy(List<Map<String, dynamic>> servers, bool proxied) =>
+        callConfiguration(servers, proxied: proxied)['iceTransportPolicy']
+            as String?;
+
+    test('use only the relay when there is one', () {
+      expect(policy([stun, turn], true), 'relay');
+    });
+
+    test('connect as usual without a relay, or with the proxy off', () {
+      expect(policy([stun], true), isNull);
+      expect(policy([stun, turn], false), isNull);
     });
   });
 }

@@ -27,6 +27,7 @@ import 'package:mobile/services/broadcast_lists.dart';
 import 'package:mobile/services/chat_privacy.dart';
 import 'package:mobile/services/statuses.dart';
 import 'package:mobile/widgets/status_strip.dart';
+import 'package:mobile/services/app_lock.dart';
 import 'package:mobile/services/chat_folders.dart';
 import 'package:mobile/widgets/chat_filter_bar.dart';
 import 'package:mobile/services/drafts.dart';
@@ -66,6 +67,7 @@ class _HomePageState extends State<HomePage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _openInviteLink());
     BlockedUsers.instance.load();
     _inbox.addListener(_openRequestedChat);
+    AppLock.instance.addListener(_openRequested);
     WidgetsBinding.instance.addPostFrameCallback((_) => _openRequestedChat());
   }
 
@@ -75,13 +77,21 @@ class _HomePageState extends State<HomePage> {
     ProfileLinks.instance.pending.removeListener(_openProfileLink);
     InviteLinks.instance.pending.removeListener(_openInviteLink);
     _inbox.removeListener(_openRequestedChat);
+    AppLock.instance.removeListener(_openRequested);
     super.dispose();
+  }
+
+  /// Opens what arrived while the app was locked.
+  void _openRequested() {
+    _openRequestedChat();
+    _openProfileLink();
+    _openInviteLink();
   }
 
   /// Shows the invitation a group invite link points to.
   void _openInviteLink() {
     final code = InviteLinks.instance.pending.value;
-    if (code == null || !mounted) return;
+    if (code == null || !mounted || AppLock.instance.locked) return;
     InviteLinks.instance.pending.value = null;
     Navigator.push(
       context,
@@ -93,7 +103,7 @@ class _HomePageState extends State<HomePage> {
   /// exact username.
   Future<void> _openProfileLink() async {
     final username = ProfileLinks.instance.pending.value;
-    if (username == null || !mounted) return;
+    if (username == null || !mounted || AppLock.instance.locked) return;
     ProfileLinks.instance.pending.value = null;
 
     final me = context.read<AuthState>().currentUser;
@@ -131,7 +141,7 @@ class _HomePageState extends State<HomePage> {
 
   void _openRequestedChat() {
     final id = PushService.instance.chatToOpen.value;
-    if (id == null || !mounted) return;
+    if (id == null || !mounted || AppLock.instance.locked) return;
 
     final chat = _inbox.inbox.where((item) => item.id == id).firstOrNull;
     if (chat == null) return; // not loaded yet

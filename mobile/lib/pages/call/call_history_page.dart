@@ -65,7 +65,7 @@ class _CallHistoryPageState extends State<CallHistoryPage> {
     }
     final calls = CallController.instance;
     if (calls == null) return;
-    final navigator = Navigator.of(context);
+    final navigator = Navigator.of(context, rootNavigator: true);
     navigator.push(CallPage.route(calls));
     if (calls.isActive) return;
     final error = await calls.call(userId, name);

@@ -14,9 +14,14 @@ import 'chat_harness.dart';
 class FakePrivacyApi implements PrivacyApi {
   final List<Map<String, dynamic>> saved = [];
   String? failOn;
+  Map<String, dynamic> stored = {};
+  bool unreachable = false;
 
   @override
-  Future<Map<String, dynamic>> load() async => {};
+  Future<Map<String, dynamic>> load() async {
+    if (unreachable) throw StateError('offline');
+    return stored;
+  }
 
   @override
   Future<Map<String, dynamic>> save(Map<String, dynamic> change) async {
@@ -68,6 +73,23 @@ void main() {
       api.saved.clear();
       expect(await applyPrivacyPreset(PrivacyPreset.strict, settings), isNull);
       expect(api.saved, isEmpty, reason: 'nothing to change the second time');
+    });
+
+    test('a choice changed elsewhere is saved again', () async {
+      settings.onlineStatus = Audience.nobody;
+      settings.readReceipts = false;
+      settings.groupAdds = Audience.contacts;
+      api.stored = {'online_status': 'everyone'};
+      expect(await applyPrivacyPreset(PrivacyPreset.strict, settings), isNull);
+      expect(api.saved, [
+        {'online_status': 'nobody'},
+      ]);
+    });
+
+    test('nothing is skipped when the server can not be asked', () async {
+      api.unreachable = true;
+      await applyPrivacyPreset(PrivacyPreset.standard, settings);
+      expect(api.saved.length, 3);
     });
 
     test(

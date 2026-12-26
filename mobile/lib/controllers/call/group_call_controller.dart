@@ -73,6 +73,10 @@ class GroupCallController extends ChangeNotifier {
   final Duration connectTimeout;
   final Duration endedFor;
 
+  /// How long a call rings here. The server sends no end to the ring while
+  /// others stay in the call.
+  final Duration ringTimeout;
+
   /// How often the loudness is read, to show who is speaking.
   final Duration levelEvery;
 
@@ -92,6 +96,7 @@ class GroupCallController extends ChangeNotifier {
     this.onIncoming,
     this.connectTimeout = const Duration(seconds: 30),
     this.endedFor = const Duration(seconds: 2),
+    this.ringTimeout = const Duration(seconds: 60),
     this.levelEvery = const Duration(milliseconds: 400),
     CallLog? log,
   }) : log = log ?? CallLog.instance;
@@ -135,6 +140,15 @@ class GroupCallController extends ChangeNotifier {
   bool _recorded = false;
   DateTime? _startedAt;
   Timer? _endedTimer;
+  Timer? _ringTimer;
+
+  /// Where the sound plays is chosen once a call, on the first connection.
+  Future<void>? _outputChoice;
+  AudioOutputKind? _headset;
+
+  /// Whether the server connection has to stay up, so a ring that stops or a
+  /// call that changes is heard of with the app in the background.
+  bool get needsConnection => isActive || phase == GroupCallPhase.incoming;
 
   bool get isActive =>
       phase == GroupCallPhase.joining || phase == GroupCallPhase.inCall;
@@ -186,6 +200,7 @@ class GroupCallController extends ChangeNotifier {
 
     final error = await _loadServers(id);
     if (error != null) return error;
+    if (!_isCurrent(id)) return null;
     if (!send({'type': 'group_call_start', 'call_id': id, 'group_id': group})) {
       return _abort(id, "You're offline");
     }
@@ -219,6 +234,7 @@ class GroupCallController extends ChangeNotifier {
       return busy;
     }
     phase = GroupCallPhase.joining;
+    _ringTimer?.cancel();
     unawaited(sounds.stop());
     notifyListeners();
     return _join(id);
@@ -227,6 +243,7 @@ class GroupCallController extends ChangeNotifier {
   Future<String?> _join(String id) async {
     final error = await _loadServers(id);
     if (error != null) return error;
+    if (!_isCurrent(id)) return null;
     if (!send({'type': 'group_call_join', 'call_id': id})) {
       return _abort(id, "You're offline");
     }
@@ -271,17 +288,22 @@ class GroupCallController extends ChangeNotifier {
   Future<String?> _loadServers(String id) async {
     try {
       final servers = await iceServers();
-      if (callId != id) return null;
+      if (!_isCurrent(id)) return null;
       if (servers == null) {
         return _abort(id, "This server doesn't support calls yet");
       }
       _servers = servers;
     } catch (e) {
       debugPrint("Couldn't get call servers: $e");
+      if (!_isCurrent(id)) return null;
       return _abort(id, "Couldn't reach the server");
     }
     return null;
   }
+
+  /// Whether [id] is still being joined or talked on. An async step that finds
+  /// it isn't (we left, or the call ended) stops.
+  bool _isCurrent(String id) => callId == id && isActive;
 
   String _abort(String id, String message) {
     if (callId == id) {
@@ -354,6 +376,11 @@ class GroupCallController extends ChangeNotifier {
     phase = GroupCallPhase.incoming;
     notifyListeners();
     unawaited(sounds.ring());
+    _ringTimer = Timer(ringTimeout, () {
+      if (callId != id || phase != GroupCallPhase.incoming) return;
+      _logCall(CallOutcome.missed);
+      _dismissRing(id);
+    });
     onIncoming?.call();
 
     final name = await nameOf(
@@ -464,7 +491,7 @@ class GroupCallController extends ChangeNotifier {
       final media = await _openMedia(peerId, id);
       if (media == null) return;
       final offer = await media.createOffer();
-      if (callId != id) return;
+      if (!_isCurrent(id)) return;
       await _signal(peerId, {'k': 'offer', 'sdp': offer});
     } catch (e) {
       debugPrint('Group call: could not offer to $peerId: $e');
@@ -486,31 +513,44 @@ class GroupCallController extends ChangeNotifier {
       },
       onState: (s) => _onPeerState(peerId, id, s),
     );
-    if (callId != id) {
+    if (!_isCurrent(id)) {
       await media.close();
-      _media.remove(peerId);
+      if (identical(_media[peerId], media)) _media.remove(peerId);
       return null;
     }
     media.setMuted(muted);
-    if (_media.length == 1) await _chooseOutput(media);
+    await (_outputChoice ??= _chooseOutput(media));
+    // Opening a connection puts the sound back on the earpiece.
+    await _applyOutput(media);
     return media;
   }
 
-  /// Puts the sound on a connected headset, else on the speaker or the phone as
-  /// [speaker] says. The choice is the phone's, so it is made once.
+  /// Picks a connected headset, else the speaker or the phone as [speaker]
+  /// says.
   Future<void> _chooseOutput(CallMedia media) async {
     try {
       final headset = (await media.outputs())
           .where((o) => o.kind.isHeadset)
           .firstOrNull;
       if (headset != null) {
+        _headset = headset.kind;
         speaker = false;
-        await media.selectOutput(headset.kind);
+      }
+    } catch (e) {
+      debugPrint("Couldn't choose the group call's audio output: $e");
+    }
+  }
+
+  Future<void> _applyOutput(CallMedia media) async {
+    try {
+      final headset = _headset;
+      if (headset != null && !speaker) {
+        await media.selectOutput(headset);
       } else {
         await media.setSpeaker(speaker);
       }
     } catch (e) {
-      debugPrint("Couldn't choose the group call's audio output: $e");
+      debugPrint("Couldn't set the group call's audio output: $e");
     }
   }
 
@@ -538,7 +578,7 @@ class GroupCallController extends ChangeNotifier {
     // Only a Signal message from them is accepted: the server must not be able
     // to set up, and so listen in on, a connection.
     final text = await decrypt(from, data['content']?.toString() ?? '');
-    if (text == null || callId != id) return;
+    if (text == null || !_isCurrent(id)) return;
     final Map<String, dynamic> message;
     try {
       final decoded = jsonDecode(text);
@@ -721,6 +761,9 @@ class GroupCallController extends ChangeNotifier {
   }
 
   void _resetState() {
+    _ringTimer?.cancel();
+    _outputChoice = null;
+    _headset = null;
     _servers = const [];
     callId = null;
     groupId = null;
@@ -789,6 +832,7 @@ class GroupCallController extends ChangeNotifier {
   @override
   void dispose() {
     _endedTimer?.cancel();
+    _ringTimer?.cancel();
     for (final t in _timers.values) {
       t.cancel();
     }

@@ -11,8 +11,19 @@ import 'package:mobile/widgets/ui/feedback.dart';
 import 'package:mobile/widgets/ui/surfaces.dart';
 
 /// Who can see what, in plain words, with the presets and the checkup.
-class PrivacyDashboardPage extends StatelessWidget {
+class PrivacyDashboardPage extends StatefulWidget {
   const PrivacyDashboardPage({super.key});
+
+  @override
+  State<PrivacyDashboardPage> createState() => _PrivacyDashboardPageState();
+}
+
+class _PrivacyDashboardPageState extends State<PrivacyDashboardPage> {
+  @override
+  void initState() {
+    super.initState();
+    PrivacySettings.instance.refresh();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -165,19 +176,51 @@ class PrivacyCheckupPage extends StatefulWidget {
 }
 
 class _PrivacyCheckupPageState extends State<PrivacyCheckupPage> {
-  late Audience _online = PrivacySettings.instance.onlineStatus;
-  late bool _receipts = PrivacySettings.instance.readReceipts;
-  late Audience _adds = PrivacySettings.instance.groupAdds;
+  // Null until answered here: until then the current setting shows, also when
+  // the server's answer arrives after the page opened.
+  Audience? _pickedOnline;
+  bool? _pickedReceipts;
+  Audience? _pickedAdds;
   bool _saving = false;
 
+  Audience get _online =>
+      _pickedOnline ?? PrivacySettings.instance.onlineStatus;
+  bool get _receipts =>
+      _pickedReceipts ?? PrivacySettings.instance.readReceipts;
+  Audience get _adds => _pickedAdds ?? PrivacySettings.instance.groupAdds;
+
+  @override
+  void initState() {
+    super.initState();
+    PrivacySettings.instance.addListener(_onSettings);
+    PrivacySettings.instance.refresh();
+  }
+
+  @override
+  void dispose() {
+    PrivacySettings.instance.removeListener(_onSettings);
+    super.dispose();
+  }
+
+  void _onSettings() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _save() async {
-    setState(() => _saving = true);
+    // What is on screen when Save is tapped is what gets saved.
+    final (online, receipts, adds) = (_online, _receipts, _adds);
+    setState(() {
+      _saving = true;
+      _pickedOnline = online;
+      _pickedReceipts = receipts;
+      _pickedAdds = adds;
+    });
     final navigator = Navigator.of(context);
     final error = await applyPrivacyChoices(
       PrivacySettings.instance,
-      online: _online,
-      readReceipts: _receipts,
-      groupAdds: _adds,
+      online: online,
+      readReceipts: receipts,
+      groupAdds: adds,
     );
     if (!mounted) return;
     if (error != null) {
@@ -236,18 +279,18 @@ class _PrivacyCheckupPageState extends State<PrivacyCheckupPage> {
               (Audience.everyone, 'Everyone'),
               (Audience.contacts, 'People I chat with'),
               (Audience.nobody, 'Nobody'),
-            ], (v) => setState(() => _online = v)),
+            ], (v) => setState(() => _pickedOnline = v)),
             _question<bool>(
               'Should people see when you have read their messages?',
               _receipts,
               [(true, 'Yes'), (false, 'No')],
-              (v) => setState(() => _receipts = v),
+              (v) => setState(() => _pickedReceipts = v),
             ),
             _question<Audience>('Who can add you to a group?', _adds, [
               (Audience.everyone, 'Anyone'),
               (Audience.contacts, 'People I chat with'),
               (Audience.nobody, 'Nobody'),
-            ], (v) => setState(() => _adds = v)),
+            ], (v) => setState(() => _pickedAdds = v)),
             FilledButton(
               onPressed: _saving ? null : _save,
               child: const Text('Save my choices'),

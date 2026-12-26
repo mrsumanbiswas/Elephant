@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../proxy_settings.dart';
 import 'bluetooth_access.dart';
 
 /// Where the audio connection stands.
@@ -169,6 +170,27 @@ String sdpDirections(String description) {
   return found.join(' ');
 }
 
+/// The connection settings for a call. With the proxy on, and a TURN relay
+/// among [iceServers], only relayed candidates are used, so the other person
+/// doesn't learn this phone's address. Without a relay that would leave no way
+/// to connect, so the call connects as usual.
+Map<String, dynamic> callConfiguration(
+  List<Map<String, dynamic>> iceServers, {
+  required bool proxied,
+}) {
+  final hasRelay = iceServers.any((server) {
+    final urls = server['urls'] ?? server['url'];
+    return (urls is List ? urls : [urls]).any(
+      (u) => u is String && (u.startsWith('turn:') || u.startsWith('turns:')),
+    );
+  });
+  return {
+    'iceServers': iceServers,
+    'sdpSemantics': 'unified-plan',
+    if (proxied && hasRelay) 'iceTransportPolicy': 'relay',
+  };
+}
+
 /// The pictures of a video call, for the call screen to draw.
 class VideoFeeds {
   /// What our camera sees.
@@ -289,10 +311,9 @@ class WebRtcCallMedia implements CallMedia {
     // Before the microphone opens, so Android can offer the headset.
     await BluetoothAccess.instance.askIfUseful();
     _mic = await _openDevices(video);
-    final pc = await createPeerConnection({
-      'iceServers': iceServers,
-      'sdpSemantics': 'unified-plan',
-    });
+    final pc = await createPeerConnection(
+      callConfiguration(iceServers, proxied: ProxySettings.instance.enabled),
+    );
     _pc = pc;
     for (final track in _mic!.getTracks()) {
       await pc.addTrack(track, _mic!);

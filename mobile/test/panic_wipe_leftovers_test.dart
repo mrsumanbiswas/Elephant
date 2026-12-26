@@ -73,6 +73,10 @@ void main() {
       'panic_wipe': true,
       'panic_wipe_ask_first': true,
       'panic_wipe_other_devices': false,
+      'app_language': 'hi',
+      'socks_proxy_enabled': true,
+      'socks_proxy_host': '127.0.0.1',
+      'socks_proxy_port': 9050,
       'read_receipts': false,
       'status_muted': <String>['u2'],
       'signal_next_prekey_id': 101,
@@ -131,6 +135,10 @@ void main() {
       'panic_wipe',
       'panic_wipe_ask_first',
       'panic_wipe_other_devices',
+      'app_language',
+      'socks_proxy_enabled',
+      'socks_proxy_host',
+      'socks_proxy_port',
     });
 
     // Signing out, which follows, drops the sign-in.

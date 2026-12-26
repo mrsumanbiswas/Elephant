@@ -66,13 +66,16 @@ class PrivacySettings extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Asks the server for the settings. Keeps what it has if that fails.
-  Future<void> refresh() async {
+  /// Asks the server for the settings. Keeps what it has if that fails, and
+  /// returns false.
+  Future<bool> refresh() async {
     try {
       _apply(await _api.load());
       await _remember();
+      return true;
     } catch (e) {
       debugPrint("Couldn't load privacy settings: $e");
+      return false;
     }
   }
 
