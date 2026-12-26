@@ -22,7 +22,7 @@ import 'package:mobile/widgets/ui/surfaces.dart';
 import 'package:mobile/l10n/l10n.dart';
 import 'package:mobile/pages/settings/language_picker.dart';
 import 'package:provider/provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
+import 'package:mobile/widgets/ui/qr_card.dart';
 
 /// Shows the signed-in user's username as a QR code so others can find them.
 void showUserCard(BuildContext context) {
@@ -32,7 +32,6 @@ void showUserCard(BuildContext context) {
   showSheet(
     context,
     builder: (sheetContext) {
-      final fg = sheetContext.colors.onSurface;
       return Padding(
         padding: const EdgeInsets.fromLTRB(
           Insets.xl,
@@ -57,19 +56,7 @@ void showUserCard(BuildContext context) {
               ),
             ),
             const SizedBox(height: Insets.xl),
-            Panel(
-              borderRadius: BorderRadius.circular(Radii.xl),
-              padding: const EdgeInsets.all(Insets.xl),
-              child: QrImageView(
-                data: link,
-                size: 200,
-                eyeStyle: QrEyeStyle(eyeShape: QrEyeShape.circle, color: fg),
-                dataModuleStyle: QrDataModuleStyle(
-                  dataModuleShape: QrDataModuleShape.circle,
-                  color: fg,
-                ),
-              ),
-            ),
+            QrCard(data: link, size: 200, radius: Radii.xl, padding: Insets.xl),
             const SizedBox(height: Insets.lg),
             Text(
               'Friends can scan this or open your link to message you, or '

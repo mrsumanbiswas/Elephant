@@ -63,6 +63,21 @@ void main() {
     expect(usernameFromQr(text!), 'maya.2723');
   });
 
+  test('a light-on-dark code decodes too', () {
+    const link = 'https://elephant.commandlinecoding.in/u/maya.2723';
+    final frame = renderQr(link);
+    final inverted = Uint8List.fromList([for (final v in frame.y) 255 - v]);
+    expect(
+      decodeQr(
+        inverted,
+        width: frame.size,
+        height: frame.size,
+        rowStride: frame.size + 8,
+      ),
+      link,
+    );
+  });
+
   test('a frame without a code decodes to nothing', () {
     final blank = Uint8List(200 * 200)..fillRange(0, 200 * 200, 255);
     expect(decodeQr(blank, width: 200, height: 200, rowStride: 200), isNull);

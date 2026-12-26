@@ -24,7 +24,7 @@ import 'package:mobile/widgets/ui/components.dart';
 import 'package:mobile/widgets/ui/feedback.dart';
 import 'package:mobile/widgets/ui/surfaces.dart';
 import 'package:provider/provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
+import 'package:mobile/widgets/ui/qr_card.dart';
 
 /// What [ChatDetailsPage] pops with. A rename pops the new name as a String.
 enum ChatDetailsResult { search, left }
@@ -947,18 +947,9 @@ class _SafetyNumberSheetState extends State<_SafetyNumberSheet> {
             ),
           ),
           const SizedBox(height: Insets.xl),
-          Panel(
-            borderRadius: BorderRadius.circular(Radii.lg),
-            padding: const EdgeInsets.all(Insets.lg),
-            child: QrImageView(
-              data: widget.safetyNumber.replaceAll(RegExp(r'\s'), ''),
-              size: 180,
-              eyeStyle: QrEyeStyle(eyeShape: QrEyeShape.circle, color: fg),
-              dataModuleStyle: QrDataModuleStyle(
-                dataModuleShape: QrDataModuleShape.circle,
-                color: fg,
-              ),
-            ),
+          QrCard(
+            data: widget.safetyNumber.replaceAll(RegExp(r'\s'), ''),
+            size: 180,
           ),
           const SizedBox(height: Insets.xl),
           if (!_several)
