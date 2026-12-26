@@ -192,7 +192,7 @@ class ChatConnectionController extends ChangeNotifier
     } else if (state == AppLifecycleState.paused) {
       // A call goes on in the background, and needs the connection to end.
       if ((CallController.instance?.isActive ?? false) ||
-          (GroupCallController.instance?.isActive ?? false)) {
+          (GroupCallController.instance?.needsConnection ?? false)) {
         return;
       }
       _isPaused = true;

@@ -86,6 +86,8 @@ class FakeMedia implements CallMedia {
       video ? 'open video ${iceServers.length}' : 'open ${iceServers.length}',
     );
     openedWithVideo = video;
+    // As WebRTC does on opening: the sound is back on the earpiece.
+    speaker = false;
     if (openGate != null) await openGate!.future;
     if (openError != null) throw openError!;
     this.onCandidate = onCandidate;
