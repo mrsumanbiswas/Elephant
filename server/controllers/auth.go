@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/commandlinecoding/elephant/server/repository"
 	"github.com/commandlinecoding/elephant/server/services"
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 )
 
 // respondIfBusy answers 503 with a Retry-After and reports true when err says
@@ -219,36 +221,18 @@ func HandleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userRepo := repository.NewUserRepository()
-	u, err := userRepo.FindByProviderID(r.Context(), provider, profile.ID)
-	if err != nil {
-		u, err = userRepo.FindByEmail(r.Context(), profile.Email)
-		if err == nil {
-			_ = userRepo.LinkProviderAccount(r.Context(), u.ID, provider, profile.ID)
-		} else {
-			if services.RegistrationClosed() {
-				renderHandoffError(w, "Registration is closed on this server.")
-				return
-			}
-			emailHandle := strings.Split(profile.Email, "@")[0]
-			baseUsername := cleanAlphanumeric(emailHandle)
-
-			var username string
-			for {
-				randomDigits := generateRandom4Digits()
-				username = fmt.Sprintf("%s.%s", baseUsername, randomDigits)
-
-				exists, err := userRepo.UsernameExists(r.Context(), username)
-				if err == nil && !exists {
-					break
-				}
-			}
-
-			u, err = userRepo.CreateOAuthUser(r.Context(), username, profile.Email, profile.Name, provider, profile.ID)
-			if err != nil {
-				renderHandoffError(w, "Failed to allocate user account credentials.")
-				return
-			}
-		}
+	u, err := oauthAccount(r.Context(), userRepo, provider, profile)
+	switch {
+	case errors.Is(err, errOAuthUnverified):
+		renderHandoffError(w, "Verify your email address with the provider, then sign in again.")
+		return
+	case errors.Is(err, services.ErrRegistrationClosed):
+		renderHandoffError(w, "Registration is closed on this server.")
+		return
+	case err != nil:
+		log.Printf("oauth: %v", err)
+		renderHandoffError(w, "Failed to allocate user account credentials.")
+		return
 	}
 
 	// The browser can't say what phone it is on; the app names the session on
@@ -365,6 +349,49 @@ func HandleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 </html>`, customSchemeURL, intentURL, customSchemeURL)
 
 	_, _ = w.Write([]byte(htmlPage))
+}
+
+// errOAuthUnverified is a sign-in that needs an email address the provider
+// hasn't verified.
+var errOAuthUnverified = errors.New("no verified email address")
+
+// oauthUsernameAttempts is how many usernames are tried for a new account.
+const oauthUsernameAttempts = 5
+
+// oauthAccount finds the account a provider sign-in belongs to, linking it by
+// email or making a new one. Both of those need a verified address, or one
+// person could take or claim another's.
+func oauthAccount(ctx context.Context, userRepo *repository.UserRepository, provider string, profile *services.OAuthProfile) (*models.User, error) {
+	u, err := userRepo.FindByProviderID(ctx, provider, profile.ID)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return u, err
+	}
+	if profile.Email == "" {
+		return nil, errOAuthUnverified
+	}
+	u, err = userRepo.FindByEmail(ctx, profile.Email)
+	if err == nil {
+		return u, userRepo.LinkProviderAccount(ctx, u.ID, provider, profile.ID)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	if services.RegistrationClosed() {
+		return nil, services.ErrRegistrationClosed
+	}
+
+	baseUsername := cleanAlphanumeric(strings.Split(profile.Email, "@")[0])
+	for range oauthUsernameAttempts {
+		username := fmt.Sprintf("%s.%s", baseUsername, generateRandom4Digits())
+		exists, err := userRepo.UsernameExists(ctx, username)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return userRepo.CreateOAuthUser(ctx, username, profile.Email, profile.Name, provider, profile.ID)
+		}
+	}
+	return nil, repository.ErrUsernameTaken
 }
 
 func renderHandoffError(w http.ResponseWriter, message string) {
