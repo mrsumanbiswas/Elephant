@@ -182,11 +182,12 @@ class ChatBubble extends StatelessWidget {
 
     const big = Radius.circular(Radii.bubble);
     const small = Radius.circular(6);
-    final radius = BorderRadius.only(
-      topLeft: !isMe && !isFirstInRun ? small : big,
-      bottomLeft: !isMe && !isLastInRun ? small : (!isMe ? small : big),
-      topRight: isMe && !isFirstInRun ? small : big,
-      bottomRight: isMe && !isLastInRun ? small : (isMe ? small : big),
+    // Start and end, so the tail follows the bubble in right-to-left text.
+    final radius = BorderRadiusDirectional.only(
+      topStart: !isMe && !isFirstInRun ? small : big,
+      bottomStart: isMe ? big : small,
+      topEnd: isMe && !isFirstInRun ? small : big,
+      bottomEnd: isMe ? small : big,
     );
 
     final showGroupAvatar = isGroup && !isMe;
@@ -298,7 +299,7 @@ class ChatBubble extends StatelessWidget {
             ],
             const SizedBox(height: 3),
             Align(
-              alignment: Alignment.centerRight,
+              alignment: AlignmentDirectional.centerEnd,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -430,8 +431,8 @@ class ChatBubble extends StatelessWidget {
         borderRadius: BorderRadius.circular(Radii.sm),
       ),
       blockquoteDecoration: BoxDecoration(
-        border: Border(
-          left: BorderSide(color: textColor.withValues(alpha: 0.5), width: 3),
+        border: BorderDirectional(
+          start: BorderSide(color: textColor.withValues(alpha: 0.5), width: 3),
         ),
       ),
       listBullet: base,
@@ -466,7 +467,7 @@ class _QuoteBlock extends StatelessWidget {
         decoration: BoxDecoration(
           color: base.withValues(alpha: onMe ? 0.16 : 0.06),
           borderRadius: BorderRadius.circular(Radii.sm),
-          border: Border(left: BorderSide(color: accent, width: 3)),
+          border: BorderDirectional(start: BorderSide(color: accent, width: 3)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -616,18 +617,18 @@ class _TypingIndicatorState extends State<TypingIndicator>
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return Align(
-      alignment: Alignment.centerLeft,
+      alignment: AlignmentDirectional.centerStart,
       child: Container(
         margin: const EdgeInsets.only(top: 6, bottom: 4),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
           color: tokens.incomingBubble,
           border: Border.all(color: tokens.hairline),
-          borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(Radii.bubble),
-            topRight: Radius.circular(Radii.bubble),
-            bottomRight: Radius.circular(Radii.bubble),
-            bottomLeft: Radius.circular(6),
+          borderRadius: const BorderRadiusDirectional.only(
+            topStart: Radius.circular(Radii.bubble),
+            topEnd: Radius.circular(Radii.bubble),
+            bottomEnd: Radius.circular(Radii.bubble),
+            bottomStart: Radius.circular(6),
           ),
         ),
         child: AnimatedBuilder(
