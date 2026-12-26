@@ -20,12 +20,21 @@ class WebSocketService {
   WebSocketChannel? _channel;
   bool _isConnected = false;
 
+  ProxySettings? _watched;
+
   Stream<dynamic>? _broadcastStream;
   Stream<dynamic>? get stream => _broadcastStream;
   bool get isConnected => _isConnected;
 
   Future<bool> connect(String token) async {
     if (_isConnected) return true;
+    final proxy = ProxySettings.instance;
+    if (!identical(proxy, _watched)) {
+      _watched?.generation.removeListener(_onProxyChanged);
+      proxy.generation.addListener(_onProxyChanged);
+      _watched = proxy;
+    }
+    final generation = proxy.generation.value;
     try {
       final wsUrl = Uri.parse(
         "${Env.wsBaseUrl}?token=${Uri.encodeQueryComponent(token)}",
@@ -34,9 +43,15 @@ class WebSocketService {
         wsUrl,
         pingInterval: const Duration(seconds: 25),
         connectTimeout: const Duration(seconds: 10),
-        customClient: ProxySettings.instance.httpClient(),
+        customClient: proxy.httpClient(),
       );
       await _channel!.ready;
+      // The proxy setting changed while connecting: this one went the old way.
+      if (proxy.generation.value != generation) {
+        unawaited(_channel!.sink.close());
+        _channel = null;
+        return false;
+      }
 
       _broadcastStream = _channel!.stream.asBroadcastStream();
       _isConnected = true;
@@ -48,6 +63,12 @@ class WebSocketService {
       debugPrint("WebSocket connection failure: $e");
       return false;
     }
+  }
+
+  /// A live connection keeps the route it was opened with, so it is closed.
+  /// Its listener then connects again, the new way.
+  void _onProxyChanged() {
+    if (_isConnected) disconnect();
   }
 
   /// Sends a frame. Returns false when disconnected or when the frame would

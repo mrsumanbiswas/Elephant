@@ -97,9 +97,9 @@ class ProxySection extends StatelessWidget {
                 icon: Icons.shield_outlined,
                 title: 'Connect through a proxy',
                 subtitle: s.enabled
-                    ? 'Messages, sign-in and push registration go through the '
-                          'SOCKS proxy. If it can\'t be reached, nothing is '
-                          'sent directly instead.'
+                    ? 'Messages, sign-in, link previews and push registration '
+                          'go through the SOCKS proxy. If it can\'t be '
+                          'reached, nothing is sent directly instead.'
                     : 'Send traffic through a SOCKS proxy such as Orbot (Tor).',
                 showChevron: false,
                 trailing: Switch(
@@ -119,9 +119,11 @@ class ProxySection extends StatelessWidget {
                   title: 'Status',
                   subtitle: s.status == ProxyStatus.failed
                       ? (s.error ?? 'The proxy could not be reached.')
-                      : 'Calls may still connect directly, and push '
-                            'notifications arrive through your push app, '
-                            'not the proxy.',
+                      : 'Calls don\'t go through the proxy. They use your '
+                            'server\'s relay if it has one, which hides your '
+                            'address from the other person, and otherwise '
+                            'connect directly. Push notifications arrive '
+                            'through your push app.',
                   showChevron: false,
                   trailing: ProxyStatusChip(settings: s),
                 ),

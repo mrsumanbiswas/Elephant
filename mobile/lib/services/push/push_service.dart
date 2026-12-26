@@ -10,6 +10,7 @@ import 'package:mobile/services/api_services.dart';
 import 'package:mobile/services/auth_service.dart';
 import 'package:mobile/services/db_services.dart';
 import 'package:mobile/services/nicknames.dart';
+import 'package:mobile/services/proxy_settings.dart';
 import 'package:mobile/services/push/call_notifications.dart';
 import 'package:mobile/services/push/push_notifier.dart';
 import 'package:mobile/services/push/push_prefs.dart';
@@ -419,6 +420,7 @@ Future<void> notificationBackgroundResponse(
   DartPluginRegistrant.ensureInitialized();
   try {
     await Env.init();
+    await ProxySettings.instance.load();
     await handleCallAction(
       actionId: response.actionId,
       payload: response.payload,
