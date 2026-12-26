@@ -5,6 +5,7 @@ import 'package:mobile/pages/new%20chat/select_contact_page.dart';
 import 'package:mobile/services/broadcast_lists.dart';
 import 'package:mobile/themes/app_themes.dart';
 import 'package:mobile/widgets/ui/components.dart';
+import 'package:mobile/widgets/ui/surfaces.dart';
 
 /// The row at the top of the chat list that opens [BroadcastListsPage].
 class BroadcastListsRow extends StatelessWidget {
@@ -73,7 +74,7 @@ class BroadcastListsPage extends StatelessWidget {
       builder: (context, _) {
         final lists = BroadcastLists.instance.lists;
         return Scaffold(
-          appBar: AppBar(
+          appBar: ElephantAppBar(
             title: Text(context.l10n.broadcastListsTitle),
             actions: [
               IconButton(

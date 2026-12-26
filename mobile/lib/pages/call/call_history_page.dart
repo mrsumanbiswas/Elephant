@@ -80,6 +80,7 @@ class _CallHistoryPageState extends State<CallHistoryPage> {
           'Removes every call from this phone, including the calls shown in '
           'each chat. Your chats stay.',
       confirmLabel: 'Clear',
+      destructive: true,
     );
     if (ok && mounted) await _log.deleteAll();
   }

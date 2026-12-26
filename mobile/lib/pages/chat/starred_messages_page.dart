@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:mobile/widgets/ui/surfaces.dart';
 
 import '../../controllers/auth_state.dart';
 import '../../controllers/chat/group_details_controller.dart';
@@ -54,7 +55,7 @@ class _StarredMessagesPageState extends State<StarredMessagesPage> {
   Widget build(BuildContext context) {
     final inbox = context.watch<InboxController>();
     return Scaffold(
-      appBar: AppBar(title: const Text('Starred messages')),
+      appBar: const ElephantAppBar(title: Text('Starred messages')),
       body: FutureBuilder<List<StarredEntry>>(
         future: _entries,
         builder: (context, snapshot) {

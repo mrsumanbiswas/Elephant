@@ -194,18 +194,20 @@ class _ThemeCard extends StatelessWidget {
 
     Widget bubble(String text, {required bool mine, double width = 92}) {
       return Align(
-        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+        alignment: mine
+            ? AlignmentDirectional.centerEnd
+            : AlignmentDirectional.centerStart,
         child: Container(
           width: width,
           margin: const EdgeInsets.symmetric(vertical: 3),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
             color: mine ? p.accent : p.incomingBubble,
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(14),
-              topRight: const Radius.circular(14),
-              bottomLeft: Radius.circular(mine ? 14 : 4),
-              bottomRight: Radius.circular(mine ? 4 : 14),
+            borderRadius: BorderRadiusDirectional.only(
+              topStart: const Radius.circular(14),
+              topEnd: const Radius.circular(14),
+              bottomStart: Radius.circular(mine ? 14 : 4),
+              bottomEnd: Radius.circular(mine ? 4 : 14),
             ),
           ),
           child: Text(

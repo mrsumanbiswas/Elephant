@@ -169,7 +169,7 @@ class _OptionRow extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Padding(
-                padding: const EdgeInsets.only(left: 28),
+                padding: const EdgeInsetsDirectional.only(start: 28),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(3),
                   child: LinearProgressIndicator(

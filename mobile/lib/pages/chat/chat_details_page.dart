@@ -24,7 +24,7 @@ import 'package:mobile/widgets/ui/components.dart';
 import 'package:mobile/widgets/ui/feedback.dart';
 import 'package:mobile/widgets/ui/surfaces.dart';
 import 'package:provider/provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
+import 'package:mobile/widgets/ui/qr_card.dart';
 
 /// What [ChatDetailsPage] pops with. A rename pops the new name as a String.
 enum ChatDetailsResult { search, left }
@@ -147,6 +147,7 @@ class _ChatDetailsPageState extends State<ChatDetailsPage> {
           'Use this if messages from $_name fail to decrypt, for example after they reinstalled the app. '
           'A new session is created and their current safety number is trusted.',
       confirmLabel: 'Reset',
+      destructive: true,
     );
     if (!confirmed || !mounted) return;
 
@@ -947,18 +948,9 @@ class _SafetyNumberSheetState extends State<_SafetyNumberSheet> {
             ),
           ),
           const SizedBox(height: Insets.xl),
-          Panel(
-            borderRadius: BorderRadius.circular(Radii.lg),
-            padding: const EdgeInsets.all(Insets.lg),
-            child: QrImageView(
-              data: widget.safetyNumber.replaceAll(RegExp(r'\s'), ''),
-              size: 180,
-              eyeStyle: QrEyeStyle(eyeShape: QrEyeShape.circle, color: fg),
-              dataModuleStyle: QrDataModuleStyle(
-                dataModuleShape: QrDataModuleShape.circle,
-                color: fg,
-              ),
-            ),
+          QrCard(
+            data: widget.safetyNumber.replaceAll(RegExp(r'\s'), ''),
+            size: 180,
           ),
           const SizedBox(height: Insets.xl),
           if (!_several)
@@ -1145,9 +1137,7 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
                 ? Center(
                     child: Text(
                       search.error ??
-                          (typed
-                              ? 'No users found'
-                              : 'Search for people to add'),
+                          (typed ? 'No one found' : 'Search for people to add'),
                       style: TextStyle(color: context.colors.onSurfaceVariant),
                     ),
                   )
@@ -1171,6 +1161,7 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
                                 ),
                               )
                             : IconButton.filledTonal(
+                                tooltip: 'Add $name',
                                 icon: const Icon(Icons.add_rounded),
                                 onPressed: () => _add(id, name),
                               ),

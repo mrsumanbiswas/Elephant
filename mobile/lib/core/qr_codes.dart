@@ -18,15 +18,19 @@ String? usernameFromQr(String text) {
 
 /// Decodes a QR code from a camera frame's brightness (Y) plane, or returns
 /// null if there's none. [rowStride] is the bytes per row, which can be more
-/// than [width].
+/// than [width]. Light-on-dark codes are read too.
 String? decodeQr(
   Uint8List luminance, {
   required int width,
   required int height,
   required int rowStride,
 }) {
+  final source = _BrightnessPlane(luminance, rowStride, width, height);
+  return _read(source) ?? _read(source.invert());
+}
+
+String? _read(LuminanceSource source) {
   try {
-    final source = _BrightnessPlane(luminance, rowStride, width, height);
     return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text;
   } on ReaderException {
     return null;

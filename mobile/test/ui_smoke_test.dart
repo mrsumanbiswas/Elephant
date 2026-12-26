@@ -132,7 +132,8 @@ void main() {
         await render(tester, theme, entry.value, const LoginPage());
         await tester.tap(find.text('Register'));
         await tester.pump(const Duration(seconds: 1));
-        expect(find.text('Create account'), findsOneWidget);
+        // The tab and the form's button.
+        expect(find.text('Register'), findsNWidgets(2));
         expect(tester.takeException(), isNull);
       });
 

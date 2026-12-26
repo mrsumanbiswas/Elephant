@@ -160,7 +160,9 @@ class _WallpaperCard extends StatelessWidget {
   }
 
   Widget _bubble(BuildContext context, {required bool mine}) => Align(
-    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+    alignment: mine
+        ? AlignmentDirectional.centerEnd
+        : AlignmentDirectional.centerStart,
     child: Container(
       width: 40,
       height: 12,

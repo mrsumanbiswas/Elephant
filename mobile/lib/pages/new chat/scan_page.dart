@@ -57,8 +57,10 @@ class _ScanPageState extends State<ScanPage> {
 
   Future<void> _start() async {
     setState(() => _error = null);
+    CameraController? camera;
     try {
       final cameras = await availableCameras();
+      if (!mounted) return;
       if (cameras.isEmpty) {
         setState(() => _error = 'This device has no camera.');
         return;
@@ -67,20 +69,23 @@ class _ScanPageState extends State<ScanPage> {
         (c) => c.lensDirection == CameraLensDirection.back,
         orElse: () => cameras.first,
       );
-      final camera = CameraController(
+      camera = CameraController(
         back,
         ResolutionPreset.medium,
         enableAudio: false,
         imageFormatGroup: ImageFormatGroup.yuv420,
       );
       await camera.initialize();
+      if (mounted) await camera.startImageStream(_onFrame);
+      // The page may have been left while the camera was starting.
       if (!mounted) {
         await camera.dispose();
         return;
       }
-      await camera.startImageStream(_onFrame);
       setState(() => _camera = camera);
     } on CameraException catch (e) {
+      await camera?.dispose();
+      if (!mounted) return;
       final denied = e.code.startsWith('CameraAccess');
       setState(
         () => _error = denied

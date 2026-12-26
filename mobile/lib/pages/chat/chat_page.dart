@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile/services/motion_settings.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:mobile/core/links.dart';
 import 'package:mobile/controllers/auth_state.dart';
 import 'package:mobile/controllers/chat/active_chat_controller.dart';
@@ -208,7 +208,11 @@ class _ChatPageState extends State<ChatPage> {
     final messages = _shown;
     final index = messages.indexWhere((m) => m.id == messageId);
     if (index == -1 || !_scroll.isAttached) {
-      showSnack(context, 'That message is further back than what\'s loaded.');
+      showSnack(
+        context,
+        'That message is further back than what\'s loaded.',
+        isError: true,
+      );
       return;
     }
 
@@ -603,7 +607,11 @@ class _ChatPageState extends State<ChatPage> {
         .where((m) => m.userId.toLowerCase() == id)
         .firstOrNull;
     if (member == null) {
-      showSnack(context, 'That person is no longer in this group.');
+      showSnack(
+        context,
+        'That person is no longer in this group.',
+        isError: true,
+      );
       return;
     }
     Navigator.push(
@@ -1001,7 +1009,9 @@ class _ChatPageState extends State<ChatPage> {
         break;
       }
     }
-    if (mounted) showSnack(context, "Couldn't find that message");
+    if (mounted) {
+      showSnack(context, "Couldn't find that message", isError: true);
+    }
   }
 
   Future<void> _toggleStar(Message message) async {
@@ -2010,7 +2020,10 @@ class _SwipeToReplyState extends State<_SwipeToReply>
   void _update(DragUpdateDetails details) {
     setState(() {
       _offset += details.primaryDelta ?? 0;
-      _offset = widget.isMe
+      // Toward the middle of the screen: your own bubble sits at the end.
+      final leftward =
+          widget.isMe != (Directionality.of(context) == TextDirection.rtl);
+      _offset = leftward
           ? _offset.clamp(-_threshold * 1.3, 0)
           : _offset.clamp(0, _threshold * 1.3);
       final armed = _offset.abs() >= _threshold;
@@ -2038,9 +2051,9 @@ class _SwipeToReplyState extends State<_SwipeToReply>
       child: Stack(
         alignment: Alignment.center,
         children: [
-          Positioned(
-            left: widget.isMe ? null : 8,
-            right: widget.isMe ? 8 : null,
+          PositionedDirectional(
+            start: widget.isMe ? null : 8,
+            end: widget.isMe ? 8 : null,
             child: Opacity(
               opacity: progress,
               child: Transform.scale(

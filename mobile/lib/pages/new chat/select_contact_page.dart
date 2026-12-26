@@ -243,7 +243,7 @@ class _SelectContactPageState extends State<SelectContactPage> {
                       child: Text(
                         search.error ??
                             (typed
-                                ? 'No one found.'
+                                ? 'No one found'
                                 : 'Search for people by name or username to add them.'),
                         textAlign: TextAlign.center,
                         style: TextStyle(

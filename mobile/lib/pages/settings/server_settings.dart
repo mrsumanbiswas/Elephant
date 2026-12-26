@@ -41,6 +41,10 @@ class _ServerSettingsFormState extends State<_ServerSettingsForm> {
   bool _tlsChosen = false;
   _Health _health = _Health.unknown;
 
+  /// Counts tests and edits, so a result for settings that have changed since
+  /// is dropped.
+  int _testRun = 0;
+
   @override
   void dispose() {
     _host.dispose();
@@ -53,8 +57,19 @@ class _ServerSettingsFormState extends State<_ServerSettingsForm> {
   void _onPortChanged(String port) {
     setState(() {
       if (!_tlsChosen) _tls = port != '80';
-      _health = _Health.unknown;
+      _forgetResult();
     });
+  }
+
+  void _forgetResult() {
+    _testRun++;
+    _health = _Health.unknown;
+  }
+
+  /// Shows [health] unless the sheet closed or the settings were edited while
+  /// [run] was under way.
+  void _report(int run, _Health health) {
+    if (mounted && run == _testRun) setState(() => _health = health);
   }
 
   Future<void> _test() async {
@@ -64,6 +79,7 @@ class _ServerSettingsFormState extends State<_ServerSettingsForm> {
     final port = _port.text.trim().isEmpty
         ? Env.defaultPort
         : _port.text.trim();
+    final run = ++_testRun;
     setState(() => _health = _Health.checking);
     try {
       final url = Env.buildUrl(
@@ -86,15 +102,14 @@ class _ServerSettingsFormState extends State<_ServerSettingsForm> {
       }
       final res = await dio.get(url);
       final up = res.data is Map && res.data['data']?['postgres'] == 'up';
-      setState(() => _health = up ? _Health.up : _Health.dbDown);
+      _report(run, up ? _Health.up : _Health.dbDown);
     } on DioException catch (e) {
-      setState(
-        () => _health = e.response?.statusCode == 500
-            ? _Health.dbDown
-            : _Health.unreachable,
+      _report(
+        run,
+        e.response?.statusCode == 500 ? _Health.dbDown : _Health.unreachable,
       );
     } catch (_) {
-      setState(() => _health = _Health.unreachable);
+      _report(run, _Health.unreachable);
     }
   }
 
@@ -134,7 +149,7 @@ class _ServerSettingsFormState extends State<_ServerSettingsForm> {
             controller: _host,
             keyboardType: TextInputType.url,
             autocorrect: false,
-            onChanged: (_) => setState(() => _health = _Health.unknown),
+            onChanged: (_) => setState(_forgetResult),
             decoration: const InputDecoration(
               labelText: 'Host',
               hintText: Env.defaultHost,
@@ -163,7 +178,7 @@ class _ServerSettingsFormState extends State<_ServerSettingsForm> {
                 onChanged: (value) => setState(() {
                   _tls = value;
                   _tlsChosen = true;
-                  _health = _Health.unknown;
+                  _forgetResult();
                 }),
                 title: const Text('Use HTTPS/WSS'),
                 subtitle: Text(
@@ -215,7 +230,7 @@ class _HealthIndicator extends StatelessWidget {
         );
       case _Health.checking:
         return const Align(
-          alignment: Alignment.centerLeft,
+          alignment: AlignmentDirectional.centerStart,
           child: SizedBox(
             width: 18,
             height: 18,
@@ -224,7 +239,7 @@ class _HealthIndicator extends StatelessWidget {
         );
       case _Health.up:
         return Align(
-          alignment: Alignment.centerLeft,
+          alignment: AlignmentDirectional.centerStart,
           child: TagPill(
             'Server is healthy',
             color: context.tokens.success,
@@ -233,7 +248,7 @@ class _HealthIndicator extends StatelessWidget {
         );
       case _Health.dbDown:
         return Align(
-          alignment: Alignment.centerLeft,
+          alignment: AlignmentDirectional.centerStart,
           child: TagPill(
             'Database unreachable',
             color: context.tokens.warning,
@@ -242,7 +257,7 @@ class _HealthIndicator extends StatelessWidget {
         );
       case _Health.unreachable:
         return Align(
-          alignment: Alignment.centerLeft,
+          alignment: AlignmentDirectional.centerStart,
           child: TagPill(
             'Can\'t reach server',
             color: context.colors.error,

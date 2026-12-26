@@ -6,6 +6,7 @@ import 'package:mobile/themes/app_themes.dart';
 import 'package:mobile/widgets/home_page_widgets.dart';
 import 'package:mobile/widgets/ui/components.dart';
 import 'package:provider/provider.dart';
+import 'package:mobile/widgets/ui/surfaces.dart';
 
 /// The row at the top of the chat list that opens [ArchivedChatsPage].
 class ArchivedRow extends StatelessWidget {
@@ -88,7 +89,7 @@ class ArchivedChatsPage extends StatelessWidget {
     final chats = inbox.archivedChats;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Archived chats')),
+      appBar: const ElephantAppBar(title: Text('Archived chats')),
       body: ListView(
         children: [
           SwitchListTile(
