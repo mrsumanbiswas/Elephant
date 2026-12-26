@@ -143,7 +143,13 @@ func (r *GroupRepository) GetGroupMessages(ctx context.Context, groupID, readerI
 			m.id, m.sender_id, m.sender_device, m.content, m.created_at, m.edited_at, m.reply_to_message_id, m.deleted_at,
 			q.sender_id AS quoted_sender_id, q.content AS quoted_content, m.expires_at, m.silent
 		FROM messages m
-		LEFT JOIN messages q ON m.reply_to_message_id = q.id
+		-- A quote comes from this group only, and not from a message that has
+		-- disappeared or that the reader joined too late to have.
+		LEFT JOIN messages q ON m.reply_to_message_id = q.id AND q.group_id = m.group_id
+		  AND (q.expires_at IS NULL OR q.expires_at > NOW())
+		  AND ($5::boolean = FALSE OR q.created_at >= COALESCE(
+			(SELECT joined_at FROM group_members WHERE group_id = $1::uuid AND user_id = $4::uuid),
+			'infinity'))
 		WHERE m.group_id = $1::uuid AND m.created_at < $2
 		  AND (m.expires_at IS NULL OR m.expires_at > NOW())
 		  AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = $4::uuid)

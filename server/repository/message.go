@@ -21,7 +21,7 @@ func NewMessageRepository() *MessageRepository {
 func (r *MessageRepository) CreateMessage(ctx context.Context, senderID, receiverID, content, replyToID string, senderDevice int) (*models.Message, error) {
 	query := `
 		INSERT INTO messages (sender_id, receiver_id, content, reply_to_message_id, sender_device)
-		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5)
+		VALUES ($1, $2, $3, ` + replyWithin("NULLIF($4, '')::uuid", "$1::uuid", "$2::uuid", "NULL::uuid") + `, $5)
 		RETURNING id, sender_id, receiver_id, content, reply_to_message_id, created_at;
 	`
 	var msg models.Message
@@ -37,6 +37,22 @@ func (r *MessageRepository) CreateMessage(ctx context.Context, senderID, receive
 		return nil, err
 	}
 	return &msg, nil
+}
+
+// sameChat is the SQL condition for message q belonging to the conversation
+// between sender and receiver, or to group when that isn't null.
+func sameChat(q, sender, receiver, group string) string {
+	return `(` + q + `.group_id = ` + group + `
+		OR (` + group + ` IS NULL AND ` + q + `.group_id IS NULL
+			AND ((` + q + `.sender_id = ` + sender + ` AND ` + q + `.receiver_id = ` + receiver + `)
+				OR (` + q + `.sender_id = ` + receiver + ` AND ` + q + `.receiver_id = ` + sender + `))))`
+}
+
+// replyWithin is the SQL for the reply_to_message_id to store: id if it is a
+// message of the same conversation, else null, so a reply can't quote another
+// chat.
+func replyWithin(id, sender, receiver, group string) string {
+	return `(SELECT q.id FROM messages q WHERE q.id = ` + id + ` AND ` + sameChat("q", sender, receiver, group) + `)`
 }
 
 // visibleToDevice is the SQL condition for a direct message m being one device
@@ -65,6 +81,8 @@ func (r *MessageRepository) GetChatHistory(ctx context.Context, userA string, de
 			q.sender_id AS quoted_sender_id, q.content AS quoted_content, m.deleted_at, m.delivered_at, m.expires_at, m.silent
 		FROM messages m
 		LEFT JOIN messages q ON m.reply_to_message_id = q.id
+		  AND ` + sameChat("q", "m.sender_id", "m.receiver_id", "m.group_id") + `
+		  AND (q.expires_at IS NULL OR q.expires_at > NOW())
 		WHERE ((m.sender_id = $1 AND m.receiver_id = $2) OR (m.sender_id = $2 AND m.receiver_id = $1))
 		  AND m.group_id IS NULL AND m.created_at < $3
 		  AND ` + visibleToDevice("m", "$1::uuid", "$5") + `
@@ -92,7 +110,7 @@ func (r *MessageRepository) GetChatHistory(ctx context.Context, userA string, de
 			return nil, err
 		}
 
-		if m.ReplyToMessageID != nil && qSender != nil && qContent != nil {
+		if m.ReplyToMessageID != nil && qSender != nil && qContent != nil && !models.IsSenderKeyEnvelope(*qContent) {
 			m.QuotedMessage = &models.QuotedMessage{
 				ID:       *m.ReplyToMessageID,
 				SenderID: *qSender,
@@ -104,11 +122,16 @@ func (r *MessageRepository) GetChatHistory(ctx context.Context, userA string, de
 	return history, nil
 }
 
-func (r *MessageRepository) GetMessagePreview(ctx context.Context, messageID string) (*models.QuotedMessage, error) {
+// GetQuote is the preview of a message quoted by a reply in one conversation:
+// between senderID and receiverID, or in groupID. A message from anywhere else
+// is not found, nor is one that was deleted or has expired.
+func (r *MessageRepository) GetQuote(ctx context.Context, messageID, senderID, receiverID, groupID string) (*models.QuotedMessage, error) {
 	// A message deleted for everyone has no content left to quote.
-	query := `SELECT id, sender_id, content FROM messages WHERE id = $1::uuid AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW());`
+	query := `SELECT q.id, q.sender_id, q.content FROM messages q
+		WHERE q.id = $1::uuid AND q.deleted_at IS NULL AND (q.expires_at IS NULL OR q.expires_at > NOW())
+		  AND ` + sameChat("q", "$2::uuid", "NULLIF($3, '')::uuid", "NULLIF($4, '')::uuid") + `;`
 	var q models.QuotedMessage
-	err := config.DB.QueryRow(ctx, query, messageID).Scan(&q.ID, &q.SenderID, &q.Content)
+	err := config.DB.QueryRow(ctx, query, messageID, senderID, receiverID, groupID).Scan(&q.ID, &q.SenderID, &q.Content)
 	if err != nil {
 		return nil, err
 	}

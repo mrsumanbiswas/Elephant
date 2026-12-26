@@ -182,7 +182,7 @@ func TestAReplyToAnEncryptedMessageIsNotPreviewedByTheServer(t *testing.T) {
 	}
 	waitStored := func(id string) {
 		for i := 0; i < 50; i++ {
-			if _, err := msgRepo.GetMessagePreview(context.Background(), id); err == nil {
+			if _, err := msgRepo.GetQuote(context.Background(), id, member.srv.UserID, "", groupID); err == nil {
 				return
 			}
 			time.Sleep(40 * time.Millisecond)
