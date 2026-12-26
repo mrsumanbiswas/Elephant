@@ -49,6 +49,17 @@ class ChatEventHandler {
   final Future<void> Function(String messageId, Map<String, List<int>> devices)?
   onDevicesChanged;
 
+  /// The server refused a direct message that didn't cover every device. Given
+  /// the message's id and who it was for.
+  final Future<void> Function(String messageId, String receiverId)?
+  onDirectRefused;
+
+  /// The server couldn't take a message. Given its id.
+  final Future<void> Function(String messageId)? onSendFailed;
+
+  /// Tries a held message again; true when nothing is left to do with it.
+  final Future<bool> Function(String messageId)? resendUnsent;
+
   /// The devices on our own account changed: one was linked or removed.
   final void Function()? onDeviceListChanged;
 
@@ -62,6 +73,9 @@ class ChatEventHandler {
     this.groupEncryption,
     this.onUpdateRequired,
     this.onDevicesChanged,
+    this.onDirectRefused,
+    this.onSendFailed,
+    this.resendUnsent,
     this.onDeviceListChanged,
     AdminsOnlyRule? postingRule,
     void Function(List<String> messageIds)? acknowledge,
@@ -178,12 +192,27 @@ class ChatEventHandler {
       case 'error':
         if (data['error_code'] == 'update_required') {
           final id = data['message_id']?.toString() ?? '';
-          onUpdateRequired?.call(id, data['error']?.toString() ?? '');
+          // For a direct message it means "send a copy for every device".
+          final receiver = data['receiver_id']?.toString() ?? '';
+          if (receiver.isNotEmpty && _id(data['group_id']) == null) {
+            if (id.isNotEmpty) {
+              unawaited(
+                _guard(() async => onDirectRefused?.call(id, receiver)),
+              );
+            }
+          } else {
+            onUpdateRequired?.call(id, data['error']?.toString() ?? '');
+          }
+        } else if (data['error_code'] == 'send_failed') {
+          final id = data['message_id']?.toString() ?? '';
+          if (id.isNotEmpty) {
+            unawaited(_guard(() async => onSendFailed?.call(id)));
+          }
         } else if (data['error_code'] == 'devices_changed') {
           final id = data['message_id']?.toString() ?? '';
           final devices = _deviceLists(data['devices']);
           if (id.isNotEmpty && devices.isNotEmpty) {
-            unawaited(_resend(id, devices));
+            unawaited(_guard(() async => onDevicesChanged?.call(id, devices)));
           }
         }
         break;
@@ -205,11 +234,12 @@ class ChatEventHandler {
     return out;
   }
 
-  Future<void> _resend(String id, Map<String, List<int>> devices) async {
+  /// A refusal handled in the background mustn't take anything down with it.
+  Future<void> _guard(Future<void> Function() task) async {
     try {
-      await onDevicesChanged?.call(id, devices);
+      await task();
     } catch (e) {
-      debugPrint("Couldn't send a message again after devices changed: $e");
+      debugPrint("Couldn't send a refused message again: $e");
     }
   }
 

@@ -16,6 +16,7 @@ import 'package:mobile/core/shared_location.dart';
 import 'package:mobile/services/group_encryption.dart';
 import 'package:mobile/services/group_keys.dart';
 import 'package:mobile/services/group_posting.dart';
+import 'package:mobile/services/chat/chat_sync_service.dart';
 import 'package:mobile/services/starred_messages.dart';
 import 'package:mobile/services/signal_service.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
@@ -998,6 +999,48 @@ class ActiveChatController extends ChangeNotifier {
       activeChat = [...activeChat, notice];
       notifyListeners();
     }
+  }
+
+  /// A message the server couldn't take yet: it shows as not sent, and is
+  /// encrypted again and sent when the connection is next made.
+  Future<void> holdUnsent(String messageId) async {
+    activeChat = [
+      for (final m in activeChat)
+        m.id == messageId ? m.copyWith(syncStatus: 'pending') : m,
+    ];
+    notifyListeners();
+    try {
+      final db = await DatabaseHelper.instance.database;
+      await db.update(
+        'messages',
+        {'sync_status': 'pending'},
+        where: 'id = ?',
+        whereArgs: [messageId],
+      );
+      await DatabaseHelper.instance.removeQueuedAction(messageId);
+      await DatabaseHelper.instance.queueAction(
+        messageId,
+        ChatSyncService.resendAction,
+        {'messageId': messageId},
+      );
+    } catch (e) {
+      debugPrint("Couldn't keep an unsent message for later: $e");
+    }
+  }
+
+  /// Forgets the open chat, when the session ends.
+  void reset() {
+    _currentRequestId++;
+    currentChatUserId = null;
+    chatOpenCount = 0;
+    isPeerTyping = false;
+    isPeerOnline = false;
+    isCurrentChatGroup = false;
+    historyError = null;
+    _groupAdmins = null;
+    _storedTimers = [];
+    activeChat = [];
+    notifyListeners();
   }
 
   /// The server refused a message we sent (a group that needs encryption our
