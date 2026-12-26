@@ -539,3 +539,43 @@ func TestPendingGroupCall(t *testing.T) {
 		t.Error("an ended call is still pending")
 	}
 }
+
+func TestRemovedMembersLeaveTheGroupCall(t *testing.T) {
+	pushTestDB(t)
+	groupWith(t, map[string][]string{"ex-g": {"ex-a", "ex-b"}})
+	a, b := connect(t, "ex-a"), connect(t, "ex-b")
+
+	startGroup(a, t, "exc1", "ex-g")
+	a.read(t, "group_call_state")
+	joinGroup(b, t, "exc1")
+	b.read(t, "group_call_state")
+
+	Hub.GroupMembersChanged("ex-g", "ex-b")
+	if left := a.read(t, "group_call_left"); left["sender_id"] != "ex-b" {
+		t.Errorf("a was told %v", left)
+	}
+	b.read(t, "group_call_ended")
+	if groupCalls.forUser("ex-b") != nil {
+		t.Error("the removed member is still in the call")
+	}
+
+	Hub.PublishGroupDeleted("ex-g", "ex-a", []string{"ex-a", "ex-b"})
+	a.read(t, "group_call_ended")
+	if groupCalls.forUser("ex-a") != nil {
+		t.Error("a deleted group's call is still going")
+	}
+}
+
+func TestOnlyMembersCanShowAsTypingInAGroup(t *testing.T) {
+	groupWith(t, map[string][]string{"ty-g": {"ty-a", "ty-b"}})
+	a, b, out := connect(t, "ty-a"), connect(t, "ty-b"), connect(t, "ty-out")
+
+	for _, event := range []string{"typing", "read_receipt"} {
+		out.send(t, map[string]interface{}{"type": event, "group_id": "ty-g"})
+		if m, ok := b.got(event, 200*time.Millisecond); ok {
+			t.Errorf("an outsider's %s was passed on: %v", event, m)
+		}
+	}
+	a.send(t, map[string]interface{}{"type": "typing", "group_id": "ty-g"})
+	b.read(t, "typing")
+}

@@ -460,6 +460,9 @@ func (h *WSHub) GroupMembersChanged(groupID string, removed ...string) {
 }
 
 func (h *WSHub) announceGroup(groupID string, membersChanged bool, removed []string) {
+	for _, id := range removed {
+		groupCalls.expel(groupID, id)
+	}
 	members, err := repository.NewGroupRepository().GetGroupMembers(context.Background(), groupID)
 	if err != nil {
 		log.Printf("Group update not announced, couldn't load members: %v", err)
@@ -608,10 +611,9 @@ func (c *WSClient) ReadPump() {
 			outboundBytes, _ := json.Marshal(incoming)
 
 			if incoming.GroupID != "" {
-				groupRepo := repository.NewGroupRepository()
-				members, err := groupRepo.GetGroupMembers(context.Background(), incoming.GroupID)
-				if err != nil {
-					log.Printf("Failed to resolve group membership for typing indicator: %v", err)
+				// Only a member can show as typing in a group.
+				members, ok := isMember(context.Background(), incoming.GroupID, c.UserID)
+				if !ok {
 					continue
 				}
 				Hub.sendToUsers(members, c.UserID, outboundBytes)
@@ -635,6 +637,10 @@ func (c *WSClient) ReadPump() {
 			shareRead := serr == nil && settings.ReadReceipts
 
 			if incoming.GroupID != "" {
+				members, ok := isMember(context.Background(), incoming.GroupID, c.UserID)
+				if !ok {
+					continue
+				}
 				go func(groupID, userID string) {
 					err := msgRepo.UpdateGroupLastRead(context.Background(), groupID, userID)
 					if err != nil {
@@ -642,9 +648,7 @@ func (c *WSClient) ReadPump() {
 					}
 				}(incoming.GroupID, c.UserID)
 
-				groupRepo := repository.NewGroupRepository()
-				members, err := groupRepo.GetGroupMembers(context.Background(), incoming.GroupID)
-				if err == nil && shareRead {
+				if shareRead {
 					Hub.sendToUsers(members, c.UserID, outboundBytes)
 				}
 			} else if !blockedBy(context.Background(), incoming.ReceiverID, c.UserID) &&

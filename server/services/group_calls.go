@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -163,7 +164,10 @@ func startGroupCall(c *WSClient, in models.WSMessage) {
 		dropTimers:   map[string]*time.Timer{},
 	}
 	groupCalls.mu.Lock()
-	if groupCalls.byID[g.id] != nil || groupCalls.byGroup[strings.ToLower(g.groupID)] != nil {
+	// Checked again under the lock, so two starts at once can't put one person
+	// in two calls.
+	if groupCalls.byID[g.id] != nil || groupCalls.byGroup[strings.ToLower(g.groupID)] != nil ||
+		groupCalls.byUser[strings.ToLower(c.UserID)] != nil || calls.forUser(c.UserID) != nil {
 		groupCalls.mu.Unlock()
 		refuseGroupCall(c.UserID, in.CallID, groupCallBusy)
 		return
@@ -383,6 +387,41 @@ func removeFromGroupCall(g *groupCall, userID string) {
 	}
 }
 
+// expel takes someone who is no longer in a group out of its call, and stops
+// it ringing for them.
+func (t *groupCallTable) expel(groupID, userID string) {
+	t.mu.Lock()
+	g := t.byGroup[strings.ToLower(groupID)]
+	t.mu.Unlock()
+	if g == nil {
+		return
+	}
+	removeFromGroupCall(g, userID)
+	sendGroupCallEvent(userID, map[string]interface{}{
+		"type": "group_call_ended", "call_id": g.id, "group_id": g.groupID,
+	})
+}
+
+// endForGroup ends the call of a group that is being deleted. members are who
+// was in the group, since it can no longer be asked.
+func (t *groupCallTable) endForGroup(groupID string, members []string) {
+	t.mu.Lock()
+	g := t.byGroup[strings.ToLower(groupID)]
+	if g == nil {
+		t.mu.Unlock()
+		return
+	}
+	told := append([]string(nil), g.participants...)
+	t.finishLocked(g)
+	t.mu.Unlock()
+	for _, m := range members {
+		if m = strings.ToLower(m); !slices.Contains(told, m) {
+			told = append(told, m)
+		}
+	}
+	announceGroupCallEnded(g, told)
+}
+
 // relayGroupCallSignal passes an encrypted setup message between two people
 // in the same call.
 func relayGroupCallSignal(c *WSClient, in models.WSMessage) {
@@ -435,7 +474,10 @@ func (t *groupCallTable) connected(userID string) {
 	t.mu.Unlock()
 
 	for _, g := range active {
-		if g.has(user) {
+		t.mu.Lock()
+		in := g.has(user)
+		t.mu.Unlock()
+		if in {
 			t.mu.Lock()
 			if tm := g.dropTimers[user]; tm != nil {
 				tm.Stop()
